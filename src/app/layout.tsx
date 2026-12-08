@@ -6,13 +6,13 @@ export const metadata: Metadata = {
   description: "即時通訊與多媒體檔案分享",
   appleWebApp: {
     capable: true,
-    statusBarStyle: "default",
+    statusBarStyle: "black-translucent",
     title: "Mini Message",
   },
 };
 
 export const viewport: Viewport = {
-  themeColor: "#3b82f6",
+  themeColor: "#09090b",
   width: "device-width",
   initialScale: 1,
 };
@@ -23,8 +23,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="zh-Hant">
-      <body className="bg-gray-50 text-gray-900 antialiased">{children}</body>
+    <html lang="zh-Hant" className="dark">
+      <body className="bg-[#09090b] text-zinc-100 antialiased selection:bg-indigo-500/30 selection:text-indigo-200">
+        {children}
+      </body>
     </html>
   );
 }
