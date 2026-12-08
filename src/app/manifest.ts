@@ -7,8 +7,8 @@ export default function manifest(): MetadataRoute.Manifest {
     description: "即時通訊與多媒體檔案分享",
     start_url: "/",
     display: "standalone",
-    background_color: "#f9fafb",
-    theme_color: "#3b82f6",
+    background_color: "#09090b",
+    theme_color: "#09090b",
     icons: [
       {
         src: "/pwa-icon/192",
