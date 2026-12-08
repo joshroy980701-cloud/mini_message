@@ -1,16 +1,20 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { User } from "@supabase/supabase-js";
 import {
+  Check,
   Download,
   LogOut,
   MessageCircle,
-  RefreshCw,
+  Search,
+  UserCheck,
   UserPlus,
+  Users,
+  X,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-import { Profile } from "@/types/chat";
+import { Friendship, Profile } from "@/types/chat";
 import ChatWindow from "@/components/ChatWindow";
 
 interface BeforeInstallPromptEvent extends Event {
@@ -20,12 +24,22 @@ interface BeforeInstallPromptEvent extends Event {
 
 export default function Home() {
   const [currentUser, setCurrentUser] = useState<Profile | null>(null);
-  const [contacts, setContacts] = useState<Profile[]>([]);
+  const [friends, setFriends] = useState<Profile[]>([]);
+  const [friendships, setFriendships] = useState<Friendship[]>([]);
+  const [incomingProfiles, setIncomingProfiles] = useState<
+    Record<string, Profile>
+  >({});
   const [selectedUser, setSelectedUser] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
   const [installPrompt, setInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
 
+  // IG 搜尋加好友狀態
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<Profile[]>([]);
+  const [searching, setSearching] = useState(false);
+
+  // 登入 / 註冊表單狀態
   const [isSignUp, setIsSignUp] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -51,62 +65,103 @@ export default function Home() {
     }
   };
 
-  const loadUserAndContacts = async (user: User) => {
-    const { data: existing, error: selectError } = await supabase
-      .from("profiles")
+  const syncFriendData = useCallback(async (userId: string) => {
+    const { data: rows } = await supabase
+      .from("friendships")
       .select("*")
-      .eq("id", user.id)
-      .maybeSingle();
+      .or(`requester_id.eq.${userId},addressee_id.eq.${userId}`)
+      .order("created_at", { ascending: false });
 
-    if (selectError) {
-      setAuthError(`讀取個人資料失敗：${selectError.message}`);
-      setLoading(false);
+    const list = (rows as Friendship[]) || [];
+    setFriendships(list);
+
+    const acceptedFriendIds = list
+      .filter((f) => f.status === "accepted")
+      .map((f) => (f.requester_id === userId ? f.addressee_id : f.requester_id));
+
+    const incomingRequesterIds = list
+      .filter((f) => f.status === "pending" && f.addressee_id === userId)
+      .map((f) => f.requester_id);
+
+    const allIds = Array.from(
+      new Set([...acceptedFriendIds, ...incomingRequesterIds])
+    );
+
+    if (allIds.length === 0) {
+      setFriends([]);
+      setIncomingProfiles({});
       return;
     }
 
-    let profile = existing;
+    const { data: profileRows } = await supabase
+      .from("profiles")
+      .select("*")
+      .in("id", allIds);
 
-    if (!profile) {
-      const metaName =
-        typeof user.user_metadata?.username === "string"
-          ? user.user_metadata.username.trim()
-          : "";
-      const fallbackName =
-        metaName || (user.email ? user.email.split("@")[0] : "使用者");
+    const profileMap: Record<string, Profile> = {};
+    ((profileRows as Profile[]) || []).forEach((p) => {
+      profileMap[p.id] = p;
+    });
 
-      const { data: created, error: createError } = await supabase
+    setFriends(
+      acceptedFriendIds
+        .map((id) => profileMap[id])
+        .filter((p): p is Profile => Boolean(p))
+    );
+    setIncomingProfiles(profileMap);
+  }, []);
+
+  const loadUserAndFriends = useCallback(
+    async (user: User) => {
+      const { data: existing, error: selectError } = await supabase
         .from("profiles")
-        .insert({ id: user.id, username: fallbackName })
-        .select()
-        .single();
+        .select("*")
+        .eq("id", user.id)
+        .maybeSingle();
 
-      if (createError) {
-        setAuthError(`建立個人資料失敗：${createError.message}`);
+      if (selectError) {
+        setAuthError(`讀取個人資料失敗：${selectError.message}`);
         setLoading(false);
         return;
       }
-      profile = created;
-    }
 
-    if (profile) {
-      setCurrentUser(profile as Profile);
-      const { data: allProfiles } = await supabase
-        .from("profiles")
-        .select("*")
-        .neq("id", user.id)
-        .order("username", { ascending: true });
+      let profile = existing;
 
-      if (allProfiles) {
-        setContacts(allProfiles as Profile[]);
+      if (!profile) {
+        const metaName =
+          typeof user.user_metadata?.username === "string"
+            ? user.user_metadata.username.trim()
+            : "";
+        const fallbackName =
+          metaName || (user.email ? user.email.split("@")[0] : "使用者");
+
+        const { data: created, error: createError } = await supabase
+          .from("profiles")
+          .insert({ id: user.id, username: fallbackName })
+          .select()
+          .single();
+
+        if (createError) {
+          setAuthError(`建立個人資料失敗：${createError.message}`);
+          setLoading(false);
+          return;
+        }
+        profile = created;
       }
-    }
-    setLoading(false);
-  };
+
+      if (profile) {
+        setCurrentUser(profile as Profile);
+        await syncFriendData(user.id);
+      }
+      setLoading(false);
+    },
+    [syncFriendData]
+  );
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (session?.user) {
-        loadUserAndContacts(session.user);
+        loadUserAndFriends(session.user);
       } else {
         setLoading(false);
       }
@@ -116,17 +171,93 @@ export default function Home() {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
       if (session?.user) {
-        loadUserAndContacts(session.user);
+        loadUserAndFriends(session.user);
       } else {
         setCurrentUser(null);
-        setContacts([]);
+        setFriends([]);
+        setFriendships([]);
         setSelectedUser(null);
         setLoading(false);
       }
     });
 
     return () => subscription.unsubscribe();
-  }, []);
+  }, [loadUserAndFriends]);
+
+  // 即時監聽好友邀請與接受狀態
+  useEffect(() => {
+    if (!currentUser) return;
+
+    const channel = supabase
+      .channel(`friendships-${currentUser.id}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "friendships",
+        },
+        () => {
+          syncFriendData(currentUser.id);
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [currentUser, syncFriendData]);
+
+  // IG 即時搜尋使用者名字
+  useEffect(() => {
+    if (!currentUser) return;
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setSearchResults([]);
+      setSearching(false);
+      return;
+    }
+
+    setSearching(true);
+    const timer = setTimeout(async () => {
+      const { data } = await supabase
+        .from("profiles")
+        .select("*")
+        .neq("id", currentUser.id)
+        .ilike("username", `%${trimmed}%`)
+        .limit(20);
+
+      setSearchResults((data as Profile[]) || []);
+      setSearching(false);
+    }, 220);
+
+    return () => clearTimeout(timer);
+  }, [searchQuery, currentUser]);
+
+  const handleSendFriendRequest = async (targetId: string) => {
+    if (!currentUser) return;
+    await supabase.from("friendships").insert({
+      requester_id: currentUser.id,
+      addressee_id: targetId,
+      status: "pending",
+    });
+    await syncFriendData(currentUser.id);
+  };
+
+  const handleAcceptRequest = async (friendshipId: string) => {
+    if (!currentUser) return;
+    await supabase
+      .from("friendships")
+      .update({ status: "accepted" })
+      .eq("id", friendshipId);
+    await syncFriendData(currentUser.id);
+  };
+
+  const handleRemoveFriendship = async (friendshipId: string) => {
+    if (!currentUser) return;
+    await supabase.from("friendships").delete().eq("id", friendshipId);
+    await syncFriendData(currentUser.id);
+  };
 
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -154,7 +285,7 @@ export default function Home() {
         });
         if (error) throw error;
         if (data.user) {
-          await loadUserAndContacts(data.user);
+          await loadUserAndFriends(data.user);
         }
       }
     } catch (err: unknown) {
@@ -166,47 +297,42 @@ export default function Home() {
     }
   };
 
-  const handleRefreshContacts = async () => {
-    if (!currentUser) return;
-    const { data } = await supabase
-      .from("profiles")
-      .select("*")
-      .neq("id", currentUser.id)
-      .order("username", { ascending: true });
-    if (data) setContacts(data as Profile[]);
-  };
-
   const handleLogout = async () => {
     await supabase.auth.signOut();
   };
 
   if (loading) {
     return (
-      <div className="flex h-[100dvh] items-center justify-center bg-gray-50">
-        <p className="text-sm text-gray-500">載入中...</p>
+      <div className="flex h-[100dvh] items-center justify-center bg-[#09090b]">
+        <p className="text-sm text-zinc-500">載入中...</p>
       </div>
     );
   }
 
+  // 深色質感登入 / 註冊畫面
   if (!currentUser) {
     return (
-      <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-gray-50 px-4">
-        <div className="w-full max-w-sm rounded-3xl border border-gray-200 bg-white p-7 shadow-sm">
+      <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-[#09090b] px-4">
+        <div className="w-full max-w-sm rounded-3xl border border-zinc-800/90 bg-[#121216] p-7 shadow-2xl">
           <div className="mb-6 flex flex-col items-center text-center">
-            <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-500 text-white shadow-md">
-              <MessageCircle className="h-8 w-8" />
+            <div className="mb-3 rounded-2xl bg-gradient-to-tr from-amber-500 via-fuchsia-500 to-indigo-500 p-[2px] shadow-lg shadow-indigo-950/50">
+              <div className="flex h-14 w-14 items-center justify-center rounded-[14px] bg-[#121216] text-white">
+                <MessageCircle className="h-7 w-7 text-indigo-400" />
+              </div>
             </div>
-            <h1 className="text-2xl font-bold text-gray-900">Mini Message</h1>
-            <p className="mt-1 text-sm text-gray-500">
-              {isSignUp ? "建立新帳號開始聊天" : "登入你的帳號"}
+            <h1 className="text-2xl font-bold tracking-tight text-white">
+              Mini Message
+            </h1>
+            <p className="mt-1 text-xs text-zinc-400">
+              {isSignUp ? "建立個人檔案，搜尋好友開始聊天" : "登入你的深色通訊空間"}
             </p>
           </div>
 
           <form onSubmit={handleAuth} className="space-y-4">
             {isSignUp && (
               <div>
-                <label className="mb-1 block text-xs font-medium text-gray-700">
-                  顯示名稱
+                <label className="mb-1.5 block text-xs font-medium text-zinc-400">
+                  顯示名稱（好友搜尋用）
                 </label>
                 <input
                   type="text"
@@ -214,13 +340,13 @@ export default function Home() {
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="例如：小明"
-                  className="w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-sm outline-none focus:border-blue-500"
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-600 outline-none transition focus:border-indigo-500"
                 />
               </div>
             )}
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-gray-700">
+              <label className="mb-1.5 block text-xs font-medium text-zinc-400">
                 Email
               </label>
               <input
@@ -229,12 +355,12 @@ export default function Home() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
-                className="w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-sm outline-none focus:border-blue-500"
+                className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-600 outline-none transition focus:border-indigo-500"
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-gray-700">
+              <label className="mb-1.5 block text-xs font-medium text-zinc-400">
                 密碼（至少 6 個字元）
               </label>
               <input
@@ -244,12 +370,12 @@ export default function Home() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                className="w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-sm outline-none focus:border-blue-500"
+                className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-600 outline-none transition focus:border-indigo-500"
               />
             </div>
 
             {authError && (
-              <p className="rounded-lg bg-red-50 p-2.5 text-xs text-red-600">
+              <p className="rounded-xl border border-rose-900/60 bg-rose-950/60 p-2.5 text-xs text-rose-300">
                 {authError}
               </p>
             )}
@@ -257,7 +383,7 @@ export default function Home() {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full rounded-xl bg-blue-500 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-600 disabled:opacity-50"
+              className="w-full rounded-xl bg-gradient-to-r from-indigo-500 via-blue-600 to-violet-600 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-950/50 transition hover:brightness-110 disabled:opacity-50"
             >
               {submitting ? "處理中..." : isSignUp ? "註冊並登入" : "登入"}
             </button>
@@ -267,7 +393,7 @@ export default function Home() {
             <button
               type="button"
               onClick={handleInstallClick}
-              className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 py-2 text-xs font-medium text-blue-600 hover:bg-blue-100"
+              className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/80 py-2 text-xs font-medium text-indigo-400 transition hover:bg-zinc-800"
             >
               <Download className="h-3.5 w-3.5" />
               下載安裝到桌面／主畫面
@@ -281,7 +407,7 @@ export default function Home() {
                 setIsSignUp(!isSignUp);
                 setAuthError("");
               }}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 hover:underline"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-400 hover:text-indigo-300"
             >
               <UserPlus className="h-3.5 w-3.5" />
               {isSignUp ? "已有帳號？點此登入" : "還沒有帳號？免費註冊"}
@@ -292,26 +418,47 @@ export default function Home() {
     );
   }
 
+  const incomingRequests = friendships.filter(
+    (f) => f.status === "pending" && f.addressee_id === currentUser.id
+  );
+
+  const getRelationWith = (otherUserId: string) =>
+    friendships.find(
+      (f) =>
+        (f.requester_id === currentUser.id && f.addressee_id === otherUserId) ||
+        (f.addressee_id === currentUser.id && f.requester_id === otherUserId)
+    );
+
   return (
-    <main className="mx-auto flex h-[100dvh] max-w-5xl bg-white shadow-sm">
+    <main className="mx-auto flex h-[100dvh] max-w-5xl border-x border-zinc-900 bg-[#09090b]">
+      {/* 左側 IG 好友與搜尋面板 */}
       <aside
-        className={`flex w-full flex-col border-r border-gray-200 md:w-80 ${
+        className={`flex w-full flex-col border-r border-zinc-800/80 bg-[#111114] md:w-80 ${
           selectedUser ? "hidden md:flex" : "flex"
         }`}
       >
-        <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3.5">
-          <div>
-            <h1 className="text-lg font-bold text-gray-900">訊息</h1>
-            <p className="text-xs text-gray-500">
-              目前身分：{currentUser.username}
-            </p>
+        {/* 頂部個人資訊列 */}
+        <div className="flex items-center justify-between border-b border-zinc-800/80 px-4 py-3.5">
+          <div className="flex items-center gap-2.5">
+            <div className="rounded-full bg-gradient-to-tr from-amber-500 via-fuchsia-500 to-indigo-500 p-[1.5px]">
+              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#111114] text-xs font-bold text-white">
+                {currentUser.username.charAt(0).toUpperCase()}
+              </div>
+            </div>
+            <div>
+              <h1 className="text-base font-bold tracking-tight text-white">
+                {currentUser.username}
+              </h1>
+              <p className="text-[11px] text-zinc-500">Mini Message</p>
+            </div>
           </div>
+
           <div className="flex items-center gap-1">
             {installPrompt && (
               <button
                 type="button"
                 onClick={handleInstallClick}
-                className="rounded-full p-2 text-blue-600 hover:bg-blue-50"
+                className="rounded-full p-2 text-indigo-400 transition hover:bg-zinc-800"
                 title="安裝到桌面"
               >
                 <Download className="h-4 w-4" />
@@ -319,16 +466,8 @@ export default function Home() {
             )}
             <button
               type="button"
-              onClick={handleRefreshContacts}
-              className="rounded-full p-2 text-gray-500 hover:bg-gray-100"
-              title="重新整理聯絡人"
-            >
-              <RefreshCw className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
               onClick={handleLogout}
-              className="rounded-full p-2 text-red-500 hover:bg-red-50"
+              className="rounded-full p-2 text-zinc-400 transition hover:bg-zinc-800 hover:text-rose-400"
               title="登出"
             >
               <LogOut className="h-4 w-4" />
@@ -336,41 +475,225 @@ export default function Home() {
           </div>
         </div>
 
-        <div className="flex-1 divide-y divide-gray-100 overflow-y-auto">
-          {contacts.length === 0 ? (
-            <div className="p-6 text-center text-sm text-gray-400">
-              <p>目前沒有其他聯絡人。</p>
-              <p className="mt-1 text-xs">
-                請用手機無痕分頁再註冊第二個測試帳號，並點上方重新整理按鈕。
+        {/* IG 搜尋名字加好友輸入框 */}
+        <div className="border-b border-zinc-800/60 p-3">
+          <div className="relative flex items-center">
+            <Search className="pointer-events-none absolute left-3 h-4 w-4 text-zinc-500" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="搜尋名字加好友..."
+              className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 py-2 pl-9 pr-8 text-xs text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-indigo-500"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                className="absolute right-2.5 rounded-full p-0.5 text-zinc-500 hover:text-zinc-200"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto">
+          {/* 搜尋結果區塊 */}
+          {searchQuery.trim() ? (
+            <div className="p-3">
+              <p className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                搜尋結果
               </p>
+              {searching ? (
+                <p className="py-6 text-center text-xs text-zinc-500">
+                  搜尋中...
+                </p>
+              ) : searchResults.length === 0 ? (
+                <p className="py-6 text-center text-xs text-zinc-500">
+                  找不到名稱包含「{searchQuery.trim()}」的使用者
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {searchResults.map((person) => {
+                    const relation = getRelationWith(person.id);
+                    const isFriend = relation?.status === "accepted";
+                    const isIncoming =
+                      relation?.status === "pending" &&
+                      relation.addressee_id === currentUser.id;
+                    const isOutgoing =
+                      relation?.status === "pending" &&
+                      relation.requester_id === currentUser.id;
+
+                    return (
+                      <div
+                        key={person.id}
+                        className="flex items-center justify-between rounded-2xl border border-zinc-800/70 bg-zinc-900/50 px-3 py-2.5"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-800 text-xs font-bold text-zinc-200">
+                            {person.username.charAt(0).toUpperCase()}
+                          </div>
+                          <p className="truncate text-sm font-medium text-zinc-100">
+                            {person.username}
+                          </p>
+                        </div>
+
+                        {isFriend ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedUser(person);
+                              setSearchQuery("");
+                            }}
+                            className="rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
+                          >
+                            發訊息
+                          </button>
+                        ) : isIncoming && relation ? (
+                          <button
+                            type="button"
+                            onClick={() => handleAcceptRequest(relation.id)}
+                            className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+                          >
+                            確認邀請
+                          </button>
+                        ) : isOutgoing && relation ? (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveFriendship(relation.id)}
+                            className="rounded-lg border border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-400 hover:border-rose-500/60 hover:text-rose-300"
+                          >
+                            已送出
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleSendFriendRequest(person.id)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-indigo-500 to-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110"
+                          >
+                            <UserPlus className="h-3.5 w-3.5" />
+                            加好友
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           ) : (
-            contacts.map((contact) => (
-              <button
-                key={contact.id}
-                type="button"
-                onClick={() => setSelectedUser(contact)}
-                className={`flex w-full items-center gap-3 px-4 py-3.5 text-left transition hover:bg-gray-50 ${
-                  selectedUser?.id === contact.id ? "bg-blue-50" : ""
-                }`}
-              >
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-blue-500 font-semibold text-white">
-                  {contact.username.charAt(0).toUpperCase()}
+            <>
+              {/* 收到的好友邀請區塊 */}
+              {incomingRequests.length > 0 && (
+                <div className="border-b border-zinc-800/80 bg-indigo-950/15 p-3">
+                  <div className="mb-2 flex items-center justify-between px-1">
+                    <span className="text-[11px] font-semibold text-indigo-400">
+                      好友邀請（{incomingRequests.length}）
+                    </span>
+                  </div>
+                  <div className="space-y-2">
+                    {incomingRequests.map((req) => {
+                      const sender = incomingProfiles[req.requester_id];
+                      if (!sender) return null;
+                      return (
+                        <div
+                          key={req.id}
+                          className="flex items-center justify-between rounded-2xl border border-indigo-500/20 bg-zinc-900/80 px-3 py-2"
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-500/20 text-xs font-bold text-indigo-300">
+                              {sender.username.charAt(0).toUpperCase()}
+                            </div>
+                            <p className="truncate text-xs font-semibold text-zinc-100">
+                              {sender.username}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleAcceptRequest(req.id)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-500"
+                            >
+                              <Check className="h-3 w-3" />
+                              確認
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveFriendship(req.id)}
+                              className="rounded-lg bg-zinc-800 p-1 text-zinc-400 hover:text-rose-300"
+                              title="婉拒"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-semibold text-gray-900">
-                    {contact.username}
-                  </p>
-                  <p className="truncate text-xs text-gray-500">
-                    點擊開始即時對話
-                  </p>
+              )}
+
+              {/* 已成為好友的訊息列表 */}
+              <div className="p-2">
+                <div className="mb-1 flex items-center justify-between px-2 py-1.5">
+                  <span className="text-xs font-semibold text-zinc-400">
+                    訊息（{friends.length} 位好友）
+                  </span>
                 </div>
-              </button>
-            ))
+
+                {friends.length === 0 ? (
+                  <div className="px-4 py-10 text-center">
+                    <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-zinc-900 text-zinc-500">
+                      <Users className="h-6 w-6" />
+                    </div>
+                    <p className="text-sm font-medium text-zinc-300">
+                      尚未加入任何好友
+                    </p>
+                    <p className="mt-1 text-xs leading-relaxed text-zinc-500">
+                      在上方搜尋框輸入對方的顯示名稱並點擊「加好友」，對方確認後即可開始聊天。
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    {friends.map((friend) => (
+                      <button
+                        key={friend.id}
+                        type="button"
+                        onClick={() => setSelectedUser(friend)}
+                        className={`flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left transition ${
+                          selectedUser?.id === friend.id
+                            ? "bg-zinc-800/90"
+                            : "hover:bg-zinc-900/90"
+                        }`}
+                      >
+                        <div className="rounded-full bg-gradient-to-tr from-amber-500 via-fuchsia-500 to-indigo-500 p-[2px]">
+                          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#111114] text-sm font-bold text-white">
+                            {friend.username.charAt(0).toUpperCase()}
+                          </div>
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <p className="truncate text-sm font-semibold text-zinc-100">
+                              {friend.username}
+                            </p>
+                            <UserCheck className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
+                          </div>
+                          <p className="truncate text-xs text-zinc-500">
+                            點擊開啟即時對話
+                          </p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
           )}
         </div>
       </aside>
 
+      {/* 右側聊天視窗區 */}
       <section
         className={`flex-1 ${
           selectedUser
@@ -385,9 +708,14 @@ export default function Home() {
             onBack={() => setSelectedUser(null)}
           />
         ) : (
-          <div className="text-center text-gray-400">
-            <MessageCircle className="mx-auto mb-2 h-10 w-10 opacity-40" />
-            <p className="text-sm">從左側選擇一位聯絡人開始聊天</p>
+          <div className="text-center">
+            <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-full border border-zinc-800 bg-zinc-900/60 text-indigo-400">
+              <MessageCircle className="h-8 w-8" />
+            </div>
+            <p className="text-base font-semibold text-zinc-200">你的訊息</p>
+            <p className="mt-1 text-xs text-zinc-500">
+              從左側搜尋好友或選擇聯絡人開始傳送訊息
+            </p>
           </div>
         )}
       </section>
