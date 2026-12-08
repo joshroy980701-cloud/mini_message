@@ -46,6 +46,8 @@ interface ChatWindowProps {
 
 const PRIMARY_REACTIONS = ["❤️", "😂", "😮", "😢", "😡", "👍"];
 const EXTRA_REACTIONS = ["🔥", "🎉", "🥰", "🙏", "👏", "💯"];
+const SWIPE_TRIGGER_THRESHOLD = -52;
+const SWIPE_MAX_OFFSET = -76;
 
 function formatFileSize(bytes?: number | null) {
   if (!bytes) return "";
@@ -71,6 +73,17 @@ export default function ChatWindow({
   const [uploadError, setUploadError] = useState("");
   const [showStickerPicker, setShowStickerPicker] = useState(false);
 
+  // 左滑回覆手勢狀態
+  const [swipingMsgId, setSwipingMsgId] = useState<string | null>(null);
+  const [swipeOffset, setSwipeOffset] = useState(0);
+  const swipeStartRef = useRef<{
+    msgId: string;
+    x: number;
+    y: number;
+    locked: "horizontal" | "vertical" | null;
+    vibrated: boolean;
+  } | null>(null);
+
   // IG 長按訊息彈出覆蓋層狀態
   const [overlayMsg, setOverlayMsg] = useState<Message | null>(null);
   const [overlaySubMenu, setOverlaySubMenu] = useState<"main" | "more">("main");
@@ -91,6 +104,7 @@ export default function ChatWindow({
   const [isPeerTyping, setIsPeerTyping] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const textInputRef = useRef<HTMLInputElement | null>(null);
   const mediaInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const msgPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -110,6 +124,14 @@ export default function ChatWindow({
     setTimeout(() => {
       setToastText((prev) => (prev === msg ? "" : prev));
     }, 2200);
+  };
+
+  const activateReplyForMessage = (msg: Message) => {
+    if (msg.is_unsent) return;
+    setReplyTarget(msg);
+    setTimeout(() => {
+      textInputRef.current?.focus();
+    }, 40);
   };
 
   useEffect(() => {
@@ -641,13 +663,82 @@ export default function ChatWindow({
     }
   };
 
+  // 左滑回覆手勢處理
+  const handleSwipeTouchStart = (
+    msg: Message,
+    e: React.TouchEvent<HTMLDivElement>
+  ) => {
+    if (msg.is_unsent || e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    swipeStartRef.current = {
+      msgId: msg.id,
+      x: touch.clientX,
+      y: touch.clientY,
+      locked: null,
+      vibrated: false,
+    };
+  };
+
+  const handleSwipeTouchMove = (
+    msg: Message,
+    e: React.TouchEvent<HTMLDivElement>
+  ) => {
+    const state = swipeStartRef.current;
+    if (!state || state.msgId !== msg.id || e.touches.length !== 1) return;
+
+    const touch = e.touches[0];
+    const dx = touch.clientX - state.x;
+    const dy = touch.clientY - state.y;
+
+    if (!state.locked) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+        state.locked = "vertical";
+        return;
+      }
+      if (dx < -8 && Math.abs(dx) > Math.abs(dy)) {
+        state.locked = "horizontal";
+        cancelMessagePressTimer();
+        setSwipingMsgId(msg.id);
+      } else {
+        return;
+      }
+    }
+
+    if (state.locked === "horizontal") {
+      const clamped = Math.max(SWIPE_MAX_OFFSET, Math.min(0, dx));
+      setSwipeOffset(clamped);
+
+      if (clamped <= SWIPE_TRIGGER_THRESHOLD && !state.vibrated) {
+        state.vibrated = true;
+        if (typeof navigator !== "undefined" && navigator.vibrate) {
+          navigator.vibrate(18);
+        }
+      }
+    }
+  };
+
+  const handleSwipeTouchEnd = (msg: Message) => {
+    const state = swipeStartRef.current;
+    if (
+      state &&
+      state.msgId === msg.id &&
+      state.locked === "horizontal" &&
+      swipeOffset <= SWIPE_TRIGGER_THRESHOLD
+    ) {
+      activateReplyForMessage(msg);
+    }
+
+    swipeStartRef.current = null;
+    setSwipingMsgId(null);
+    setSwipeOffset(0);
+  };
+
   const closeOverlay = () => {
     setOverlayMsg(null);
     setOverlaySubMenu("main");
     setShowExtraEmojis(false);
   };
 
-  // 發射心情拉炮 + 儲存表情回應
   const triggerReactionWithConfetti = async (msg: Message, emoji: string) => {
     closeOverlay();
     if (msg.is_unsent) return;
@@ -759,7 +850,11 @@ export default function ChatWindow({
           : "en";
 
       const effectiveSource =
-        sourceLang === targetLang ? (targetLang === "en" ? "zh-CN" : "en") : sourceLang;
+        sourceLang === targetLang
+          ? targetLang === "en"
+            ? "zh-CN"
+            : "en"
+          : sourceLang;
 
       const res = await fetch(
         `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
@@ -994,7 +1089,7 @@ export default function ChatWindow({
   };
 
   return (
-    <div className="relative flex h-full flex-col bg-[#09090b]">
+    <div className="relative flex h-full w-full flex-col bg-[#09090b]">
       {/* 心情拉炮漂浮特效 */}
       {confettiEmojis.length > 0 && (
         <div className="pointer-events-none fixed inset-0 z-50 overflow-hidden">
@@ -1077,7 +1172,7 @@ export default function ChatWindow({
       )}
 
       {/* 訊息捲動區 */}
-      <div className="flex-1 space-y-3.5 overflow-y-auto px-4 py-4">
+      <div className="flex-1 space-y-3.5 overflow-x-hidden overflow-y-auto px-4 py-4">
         {visibleMessages.length === 0 && (
           <div className="flex h-full flex-col items-center justify-center text-center text-zinc-500">
             <div className="mb-3">
@@ -1100,6 +1195,14 @@ export default function ChatWindow({
           const isAnySticker =
             msg.file_type === "sticker/builtin" ||
             msg.file_type === "sticker/image";
+
+          const isBeingSwiped = swipingMsgId === msg.id;
+          const currentOffset = isBeingSwiped ? swipeOffset : 0;
+          const swipeProgress = Math.min(
+            1,
+            Math.abs(currentOffset) / Math.abs(SWIPE_TRIGGER_THRESHOLD)
+          );
+          const isSwipeTriggered = currentOffset <= SWIPE_TRIGGER_THRESHOLD;
 
           const showReadReceipt = isMine && msg.id === lastReadOutgoingId;
           const showDeliveredReceipt =
@@ -1136,104 +1239,141 @@ export default function ChatWindow({
           return (
             <div
               key={msg.id}
-              className={`group relative flex flex-col ${
-                isMine ? "items-end" : "items-start"
-              }`}
+              onTouchStart={(e) => handleSwipeTouchStart(msg, e)}
+              onTouchMove={(e) => handleSwipeTouchMove(msg, e)}
+              onTouchEnd={() => handleSwipeTouchEnd(msg)}
+              onTouchCancel={() => handleSwipeTouchEnd(msg)}
+              className="relative flex w-full flex-col"
             >
-              {msg.reply_preview && (
+              {/* 左滑回覆浮現指示圖示 */}
+              {isBeingSwiped && currentOffset < -6 && (
                 <div
-                  className={`mb-1 max-w-[75%] truncate rounded-xl border-l-2 border-indigo-400 bg-zinc-900/90 px-2.5 py-1 text-[11px] text-zinc-400 ${
-                    isMine ? "mr-1" : "ml-1"
+                  style={{
+                    opacity: swipeProgress,
+                    transform: `translateY(-50%) scale(${
+                      0.75 + swipeProgress * 0.3
+                    })`,
+                  }}
+                  className={`pointer-events-none absolute right-1 top-1/2 z-10 flex h-8 w-8 items-center justify-center rounded-full border shadow-lg transition-colors ${
+                    isSwipeTriggered
+                      ? "border-indigo-400 bg-indigo-600 text-white"
+                      : "border-zinc-700 bg-zinc-900 text-zinc-300"
                   }`}
                 >
-                  {msg.reply_preview}
+                  <CornerUpLeft className="h-4 w-4" />
                 </div>
               )}
 
+              {/* 可左滑位移的訊息列容器 */}
               <div
-                className={`flex max-w-[82%] items-center gap-1.5 ${
-                  isMine ? "flex-row-reverse" : "flex-row"
+                style={{
+                  transform: `translateX(${currentOffset}px)`,
+                }}
+                className={`group relative flex flex-col ${
+                  isMine ? "items-end" : "items-start"
+                } ${
+                  isBeingSwiped
+                    ? "transition-none"
+                    : "transition-transform duration-200 ease-out"
                 }`}
               >
-                {/* 可長按 / 右鍵開啟 IG 選單的訊息區塊 */}
-                <div
-                  onPointerDown={() => handleMessagePointerDown(msg)}
-                  onPointerUp={cancelMessagePressTimer}
-                  onPointerLeave={cancelMessagePressTimer}
-                  onPointerCancel={cancelMessagePressTimer}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    cancelMessagePressTimer();
-                    openMessageOverlay(msg);
-                  }}
-                  onDoubleClick={() => triggerReactionWithConfetti(msg, "❤️")}
-                  className="relative cursor-pointer select-none"
-                >
-                  {renderMessageContentBody(msg, isMine)}
-
-                  {isAnySticker && (
-                    <>
-                      <div
-                        className={`mt-1 flex items-center gap-1 text-[10px] text-zinc-500 ${
-                          isMine ? "justify-end" : "justify-start"
-                        }`}
-                      >
-                        <span>
-                          {new Date(msg.created_at).toLocaleTimeString([], {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </span>
-                      </div>
-                      {msg.reaction && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            triggerReactionWithConfetti(msg, msg.reaction!);
-                          }}
-                          className={`absolute bottom-3 ${
-                            isMine ? "-left-2" : "-right-2"
-                          } flex h-6 min-w-[24px] items-center justify-center rounded-full border border-zinc-700 bg-[#1c1c22] px-1.5 text-xs shadow-md`}
-                        >
-                          {msg.reaction}
-                        </button>
-                      )}
-                    </>
-                  )}
-                </div>
-
-                {/* 快捷按鈕 */}
-                <div className="flex shrink-0 items-center gap-0.5 opacity-60 transition sm:opacity-0 sm:group-hover:opacity-100">
-                  <button
-                    type="button"
-                    onClick={() => openMessageOverlay(msg)}
-                    className="rounded-full p-1.5 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
-                    title={t.menuMore}
+                {msg.reply_preview && (
+                  <div
+                    className={`mb-1 max-w-[75%] truncate rounded-xl border-l-2 border-indigo-400 bg-zinc-900/90 px-2.5 py-1 text-[11px] text-zinc-400 ${
+                      isMine ? "mr-1" : "ml-1"
+                    }`}
                   >
-                    <MoreHorizontal className="h-4 w-4" />
-                  </button>
-                </div>
-              </div>
+                    {msg.reply_preview}
+                  </div>
+                )}
 
-              {(showReadReceipt || showDeliveredReceipt) && (
                 <div
-                  className={`pr-1 text-[11px] font-medium ${
-                    msg.reaction ? "mt-3.5" : "mt-1"
-                  } ${showReadReceipt ? "text-zinc-400" : "text-zinc-600"}`}
+                  className={`flex max-w-[82%] items-center gap-1.5 ${
+                    isMine ? "flex-row-reverse" : "flex-row"
+                  }`}
                 >
-                  {showReadReceipt
-                    ? `${t.readStatus} ${
-                        msg.read_at
-                          ? new Date(msg.read_at).toLocaleTimeString([], {
+                  {/* 可長按 / 右鍵開啟 IG 選單的訊息區塊 */}
+                  <div
+                    onPointerDown={() => handleMessagePointerDown(msg)}
+                    onPointerUp={cancelMessagePressTimer}
+                    onPointerLeave={cancelMessagePressTimer}
+                    onPointerCancel={cancelMessagePressTimer}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      cancelMessagePressTimer();
+                      openMessageOverlay(msg);
+                    }}
+                    onDoubleClick={() =>
+                      triggerReactionWithConfetti(msg, "❤️")
+                    }
+                    className="relative cursor-pointer select-none"
+                  >
+                    {renderMessageContentBody(msg, isMine)}
+
+                    {isAnySticker && (
+                      <>
+                        <div
+                          className={`mt-1 flex items-center gap-1 text-[10px] text-zinc-500 ${
+                            isMine ? "justify-end" : "justify-start"
+                          }`}
+                        >
+                          <span>
+                            {new Date(msg.created_at).toLocaleTimeString([], {
                               hour: "2-digit",
                               minute: "2-digit",
-                            })
-                          : ""
-                      }`
-                    : t.deliveredStatus}
+                            })}
+                          </span>
+                        </div>
+                        {msg.reaction && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              triggerReactionWithConfetti(msg, msg.reaction!);
+                            }}
+                            className={`absolute bottom-3 ${
+                              isMine ? "-left-2" : "-right-2"
+                            } flex h-6 min-w-[24px] items-center justify-center rounded-full border border-zinc-700 bg-[#1c1c22] px-1.5 text-xs shadow-md`}
+                          >
+                            {msg.reaction}
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+
+                  {/* 快捷按鈕 */}
+                  <div className="flex shrink-0 items-center gap-0.5 opacity-60 transition sm:opacity-0 sm:group-hover:opacity-100">
+                    <button
+                      type="button"
+                      onClick={() => openMessageOverlay(msg)}
+                      className="rounded-full p-1.5 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
+                      title={t.menuMore}
+                    >
+                      <MoreHorizontal className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
-              )}
+
+                {(showReadReceipt || showDeliveredReceipt) && (
+                  <div
+                    className={`pr-1 text-[11px] font-medium ${
+                      msg.reaction ? "mt-3.5" : "mt-1"
+                    } ${showReadReceipt ? "text-zinc-400" : "text-zinc-600"}`}
+                  >
+                    {showReadReceipt
+                      ? `${t.readStatus} ${
+                          msg.read_at
+                            ? new Date(msg.read_at).toLocaleTimeString([], {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })
+                            : ""
+                        }`
+                      : t.deliveredStatus}
+                  </div>
+                )}
+              </div>
             </div>
           );
         })}
@@ -1364,13 +1504,14 @@ export default function ChatWindow({
         </button>
 
         <input
+          ref={textInputRef}
           type="text"
           value={text}
           onChange={(e) => handleTextChange(e.target.value)}
           onPaste={handleInputPaste}
           placeholder={selectedFile ? t.captionPlaceholder : t.inputPlaceholder}
           disabled={sending}
-          className="min-w-0 flex-1 rounded-full border border-zinc-800 bg-zinc-900/90 px-4 py-2 text-sm text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-indigo-500 disabled:opacity-50"
+          className="min-w-0 flex-1 rounded-full border border-zinc-800 bg-zinc-900/90 px-4 py-2 text-base text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-indigo-500 disabled:opacity-50 sm:text-sm"
         />
 
         <button
@@ -1480,7 +1621,6 @@ export default function ChatWindow({
                   : "self-start"
               }`}
             >
-              {/* 頂部時間標記 */}
               <div className="border-b border-zinc-700/70 px-4 py-2 text-xs font-medium text-zinc-400">
                 {new Date(overlayMsg.created_at).toLocaleTimeString([], {
                   hour: "2-digit",
@@ -1494,8 +1634,9 @@ export default function ChatWindow({
                   <button
                     type="button"
                     onClick={() => {
-                      setReplyTarget(overlayMsg);
+                      const target = overlayMsg;
                       closeOverlay();
+                      activateReplyForMessage(target);
                     }}
                     className="flex w-full items-center gap-3.5 px-4 py-3 text-left text-zinc-100 transition hover:bg-zinc-700/60"
                   >
@@ -1571,7 +1712,7 @@ export default function ChatWindow({
                     <span>{t.menuReport}</span>
                   </button>
 
-                  {/* 7. 更多 >（收回 / 刪除） */}
+                  {/* 7. 更多 > */}
                   <button
                     type="button"
                     onClick={() => setOverlaySubMenu("more")}
