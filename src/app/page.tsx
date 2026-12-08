@@ -1,14 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { User } from "@supabase/supabase-js";
+import type { Session, User } from "@supabase/supabase-js";
 import {
+  ArrowLeft,
   Camera,
   Check,
+  ChevronDown,
   Download,
   Loader2,
   LogOut,
   MessageCircle,
+  Plus,
   Search,
   UserCheck,
   UserPlus,
@@ -16,6 +19,13 @@ import {
   X,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import {
+  SavedAccount,
+  getSavedAccounts,
+  removeSavedAccount,
+  updateSavedAccountProfile,
+  upsertSavedAccount,
+} from "@/lib/accounts";
 import { Friendship, Profile } from "@/types/chat";
 import ChatWindow from "@/components/ChatWindow";
 import Avatar from "@/components/Avatar";
@@ -27,6 +37,7 @@ interface BeforeInstallPromptEvent extends Event {
 
 export default function Home() {
   const [currentUser, setCurrentUser] = useState<Profile | null>(null);
+  const [savedAccounts, setSavedAccounts] = useState<SavedAccount[]>([]);
   const [friends, setFriends] = useState<Profile[]>([]);
   const [friendships, setFriendships] = useState<Friendship[]>([]);
   const [incomingProfiles, setIncomingProfiles] = useState<
@@ -36,6 +47,17 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
   const [installPrompt, setInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
+
+  // 多帳號切換彈窗與新增帳號模式
+  const [showAccountSwitcher, setShowAccountSwitcher] = useState(false);
+  const [switchingAccountId, setSwitchingAccountId] = useState<string | null>(
+    null
+  );
+  const [isAddingAccount, setIsAddingAccount] = useState(false);
+
+  // 長按頭像偵測計時器
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressTriggeredRef = useRef(false);
 
   // 頭像上傳狀態
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
@@ -56,6 +78,8 @@ export default function Home() {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
+    setSavedAccounts(getSavedAccounts());
+
     const handler = (e: Event) => {
       e.preventDefault();
       setInstallPrompt(e as BeforeInstallPromptEvent);
@@ -120,7 +144,7 @@ export default function Home() {
   }, []);
 
   const loadUserAndFriends = useCallback(
-    async (user: User) => {
+    async (user: User, session?: Session | null) => {
       const { data: existing, error: selectError } = await supabase
         .from("profiles")
         .select("*")
@@ -158,7 +182,25 @@ export default function Home() {
       }
 
       if (profile) {
-        setCurrentUser(profile as Profile);
+        const typedProfile = profile as Profile;
+        setCurrentUser(typedProfile);
+
+        // 將目前登入帳號的 Token 與個人資料同步存入本機多帳號清單
+        const activeSession =
+          session || (await supabase.auth.getSession()).data.session;
+        if (activeSession?.access_token && activeSession?.refresh_token) {
+          const updatedList = upsertSavedAccount({
+            id: typedProfile.id,
+            email: user.email || "",
+            username: typedProfile.username,
+            avatar_url: typedProfile.avatar_url || null,
+            access_token: activeSession.access_token,
+            refresh_token: activeSession.refresh_token,
+            updated_at: Date.now(),
+          });
+          setSavedAccounts(updatedList);
+        }
+
         await syncFriendData(user.id);
       }
       setLoading(false);
@@ -169,7 +211,7 @@ export default function Home() {
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (session?.user) {
-        loadUserAndFriends(session.user);
+        loadUserAndFriends(session.user, session);
       } else {
         setLoading(false);
       }
@@ -179,7 +221,7 @@ export default function Home() {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
       if (session?.user) {
-        loadUserAndFriends(session.user);
+        loadUserAndFriends(session.user, session);
       } else {
         setCurrentUser(null);
         setFriends([]);
@@ -220,6 +262,12 @@ export default function Home() {
           const updated = payload.new as Profile;
           if (updated.id === currentUser.id) {
             setCurrentUser((prev) => (prev ? { ...prev, ...updated } : prev));
+            setSavedAccounts(
+              updateSavedAccountProfile(updated.id, {
+                username: updated.username,
+                avatar_url: updated.avatar_url,
+              })
+            );
           } else {
             syncFriendData(currentUser.id);
           }
@@ -257,6 +305,85 @@ export default function Home() {
 
     return () => clearTimeout(timer);
   }, [searchQuery, currentUser]);
+
+  // 長按頭像事件處理（長按 450ms 彈出選擇帳戶選單，短按更換頭像）
+  const handleAvatarPointerDown = () => {
+    longPressTriggeredRef.current = false;
+    if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+
+    longPressTimerRef.current = setTimeout(() => {
+      longPressTriggeredRef.current = true;
+      if (typeof navigator !== "undefined" && navigator.vibrate) {
+        navigator.vibrate(25);
+      }
+      setShowAccountSwitcher(true);
+    }, 450);
+  };
+
+  const clearLongPressTimer = () => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  const handleAvatarClick = () => {
+    if (longPressTriggeredRef.current) {
+      longPressTriggeredRef.current = false;
+      return;
+    }
+    avatarInputRef.current?.click();
+  };
+
+  // 切換至另一個已儲存的帳戶
+  const handleSwitchAccount = async (target: SavedAccount) => {
+    if (switchingAccountId) return;
+    if (target.id === currentUser?.id) {
+      setShowAccountSwitcher(false);
+      return;
+    }
+
+    setSwitchingAccountId(target.id);
+    setSelectedUserId(null);
+    setSearchQuery("");
+
+    try {
+      const { data, error } = await supabase.auth.setSession({
+        access_token: target.access_token,
+        refresh_token: target.refresh_token,
+      });
+
+      if (error || !data.session?.user) {
+        throw error || new Error("登入憑證已過期");
+      }
+
+      await loadUserAndFriends(data.session.user, data.session);
+      setShowAccountSwitcher(false);
+      setIsAddingAccount(false);
+    } catch {
+      // 若該帳戶憑證過期，移除舊憑證並預填 Email 讓使用者重新輸入密碼
+      setSavedAccounts(removeSavedAccount(target.id));
+      setShowAccountSwitcher(false);
+      setEmail(target.email);
+      setPassword("");
+      setIsSignUp(false);
+      setAuthError(`「${target.username}」的登入憑證已過期，請重新輸入密碼`);
+      setIsAddingAccount(true);
+    } finally {
+      setSwitchingAccountId(null);
+    }
+  };
+
+  // 點擊「新增或登入其他帳戶」（保留原帳戶 Token 不登出）
+  const handleStartAddAccount = () => {
+    setShowAccountSwitcher(false);
+    setEmail("");
+    setPassword("");
+    setUsername("");
+    setAuthError("");
+    setIsSignUp(false);
+    setIsAddingAccount(true);
+  };
 
   // 自訂個人頭像上傳
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -314,6 +441,9 @@ export default function Home() {
       setCurrentUser((prev) =>
         prev ? { ...prev, avatar_url: newAvatarUrl } : prev
       );
+      setSavedAccounts(
+        updateSavedAccountProfile(currentUser.id, { avatar_url: newAvatarUrl })
+      );
       setAvatarMessage("頭像已更新");
       setTimeout(() => setAvatarMessage(""), 2500);
     } catch (err: unknown) {
@@ -368,6 +498,10 @@ export default function Home() {
         if (error) throw error;
         if (data.user && !data.session) {
           setAuthError("請先至信箱點擊驗證連結，或到 Supabase 關閉 Confirm email");
+        } else if (data.user && data.session) {
+          setSelectedUserId(null);
+          setIsAddingAccount(false);
+          await loadUserAndFriends(data.user, data.session);
         }
       } else {
         const { data, error } = await supabase.auth.signInWithPassword({
@@ -375,8 +509,10 @@ export default function Home() {
           password,
         });
         if (error) throw error;
-        if (data.user) {
-          await loadUserAndFriends(data.user);
+        if (data.user && data.session) {
+          setSelectedUserId(null);
+          setIsAddingAccount(false);
+          await loadUserAndFriends(data.user, data.session);
         }
       }
     } catch (err: unknown) {
@@ -388,7 +524,30 @@ export default function Home() {
     }
   };
 
+  // 登出目前帳戶（若有其他已保存帳戶則自動切換過去）
   const handleLogout = async () => {
+    setShowAccountSwitcher(false);
+    if (!currentUser) {
+      await supabase.auth.signOut();
+      return;
+    }
+
+    const remaining = removeSavedAccount(currentUser.id);
+    setSavedAccounts(remaining);
+    setSelectedUserId(null);
+
+    if (remaining.length > 0) {
+      const nextAcc = remaining[0];
+      const { data, error } = await supabase.auth.setSession({
+        access_token: nextAcc.access_token,
+        refresh_token: nextAcc.refresh_token,
+      });
+      if (!error && data.session?.user) {
+        await loadUserAndFriends(data.session.user, data.session);
+        return;
+      }
+    }
+
     await supabase.auth.signOut();
   };
 
@@ -400,11 +559,25 @@ export default function Home() {
     );
   }
 
-  // 深色質感登入 / 註冊畫面
-  if (!currentUser) {
+  // 深色質感登入 / 註冊畫面（支援「新增其他帳戶」時返回原帳戶）
+  if (!currentUser || isAddingAccount) {
     return (
       <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-[#09090b] px-4">
         <div className="w-full max-w-sm rounded-3xl border border-zinc-800/90 bg-[#121216] p-7 shadow-2xl">
+          {currentUser && isAddingAccount && (
+            <button
+              type="button"
+              onClick={() => {
+                setIsAddingAccount(false);
+                setAuthError("");
+              }}
+              className="mb-4 inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900/90 px-3 py-1 text-xs text-zinc-300 transition hover:bg-zinc-800"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              返回「{currentUser.username}」
+            </button>
+          )}
+
           <div className="mb-6 flex flex-col items-center text-center">
             <div className="mb-3 rounded-2xl bg-gradient-to-tr from-amber-500 via-fuchsia-500 to-indigo-500 p-[2px] shadow-lg shadow-indigo-950/50">
               <div className="flex h-14 w-14 items-center justify-center rounded-[14px] bg-[#121216] text-white">
@@ -412,10 +585,12 @@ export default function Home() {
               </div>
             </div>
             <h1 className="text-2xl font-bold tracking-tight text-white">
-              Mini Message
+              {isAddingAccount ? "新增其他帳戶" : "Mini Message"}
             </h1>
             <p className="mt-1 text-xs text-zinc-400">
-              {isSignUp ? "建立個人檔案，搜尋好友開始聊天" : "登入你的深色通訊空間"}
+              {isSignUp
+                ? "建立新個人檔案並加入多帳戶清單"
+                : "登入後可長按頭像隨時切換多個帳戶"}
             </p>
           </div>
 
@@ -480,7 +655,7 @@ export default function Home() {
             </button>
           </form>
 
-          {installPrompt && (
+          {installPrompt && !isAddingAccount && (
             <button
               type="button"
               onClick={handleInstallClick}
@@ -513,8 +688,7 @@ export default function Home() {
     (f) => f.status === "pending" && f.addressee_id === currentUser.id
   );
 
-  const selectedUser =
-    friends.find((f) => f.id === selectedUserId) || null;
+  const selectedUser = friends.find((f) => f.id === selectedUserId) || null;
 
   const getRelationWith = (otherUserId: string) =>
     friendships.find(
@@ -523,15 +697,33 @@ export default function Home() {
         (f.addressee_id === currentUser.id && f.requester_id === otherUserId)
     );
 
+  // 確保目前帳戶一定顯示在多帳號選單中
+  const displayAccounts: SavedAccount[] = savedAccounts.some(
+    (a) => a.id === currentUser.id
+  )
+    ? savedAccounts
+    : [
+        {
+          id: currentUser.id,
+          email: "",
+          username: currentUser.username,
+          avatar_url: currentUser.avatar_url || null,
+          access_token: "",
+          refresh_token: "",
+          updated_at: Date.now(),
+        },
+        ...savedAccounts,
+      ];
+
   return (
-    <main className="mx-auto flex h-[100dvh] max-w-5xl border-x border-zinc-900 bg-[#09090b]">
+    <main className="relative mx-auto flex h-[100dvh] max-w-5xl border-x border-zinc-900 bg-[#09090b]">
       {/* 左側 IG 好友與搜尋面板 */}
       <aside
         className={`flex w-full flex-col border-r border-zinc-800/80 bg-[#111114] md:w-80 ${
           selectedUser ? "hidden md:flex" : "flex"
         }`}
       >
-        {/* 頂部個人資訊列（點擊頭像可上傳自訂照片） */}
+        {/* 頂部個人資訊列（長按頭像跳出帳戶切換選單，短按更換頭像） */}
         <div className="border-b border-zinc-800/80 px-4 py-3.5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
@@ -544,10 +736,19 @@ export default function Home() {
               />
               <button
                 type="button"
-                onClick={() => avatarInputRef.current?.click()}
+                onPointerDown={handleAvatarPointerDown}
+                onPointerUp={clearLongPressTimer}
+                onPointerLeave={clearLongPressTimer}
+                onPointerCancel={clearLongPressTimer}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  clearLongPressTimer();
+                  setShowAccountSwitcher(true);
+                }}
+                onClick={handleAvatarClick}
                 disabled={uploadingAvatar}
-                className="group relative rounded-full focus:outline-none"
-                title="點擊更換個人頭像"
+                className="group relative select-none rounded-full focus:outline-none"
+                title="短按更換照片 · 長按切換帳戶"
               >
                 <Avatar
                   username={currentUser.username}
@@ -565,16 +766,18 @@ export default function Home() {
               </button>
 
               <div>
-                <h1 className="text-base font-bold tracking-tight text-white">
-                  {currentUser.username}
-                </h1>
                 <button
                   type="button"
-                  onClick={() => avatarInputRef.current?.click()}
-                  className="text-[11px] text-zinc-500 transition hover:text-indigo-400"
+                  onClick={() => setShowAccountSwitcher(true)}
+                  className="flex items-center gap-1 text-left text-base font-bold tracking-tight text-white transition hover:text-indigo-300"
+                  title="開啟帳戶切換選單"
                 >
-                  點擊頭像更換照片
+                  <span>{currentUser.username}</span>
+                  <ChevronDown className="h-4 w-4 text-zinc-400" />
                 </button>
+                <p className="text-[11px] text-zinc-500">
+                  長按頭像切換帳戶（已存 {displayAccounts.length} 個）
+                </p>
               </div>
             </div>
 
@@ -593,7 +796,7 @@ export default function Home() {
                 type="button"
                 onClick={handleLogout}
                 className="rounded-full p-2 text-zinc-400 transition hover:bg-zinc-800 hover:text-rose-400"
-                title="登出"
+                title="登出目前帳戶"
               >
                 <LogOut className="h-4 w-4" />
               </button>
@@ -840,6 +1043,7 @@ export default function Home() {
       >
         {selectedUser ? (
           <ChatWindow
+            key={`${currentUser.id}-${selectedUser.id}`}
             currentUser={currentUser}
             receiver={selectedUser}
             onBack={() => setSelectedUserId(null)}
@@ -856,6 +1060,131 @@ export default function Home() {
           </div>
         )}
       </section>
+
+      {/* IG 風格底部「選擇帳戶切換」彈出選單 */}
+      {showAccountSwitcher && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm sm:items-center sm:p-4"
+          onClick={() => setShowAccountSwitcher(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-t-3xl border border-zinc-800 bg-[#16161b] p-5 shadow-2xl sm:rounded-3xl"
+          >
+            {/* 手機版底部拉桿 */}
+            <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-zinc-700 sm:hidden" />
+
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-white">切換帳戶</h3>
+                <p className="text-xs text-zinc-400">
+                  點選已登入的帳戶即可立即切換身分
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAccountSwitcher(false)}
+                className="rounded-full p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* 已儲存的多帳戶列表 */}
+            <div className="max-h-72 space-y-1.5 overflow-y-auto">
+              {displayAccounts.map((acc) => {
+                const isActive = acc.id === currentUser.id;
+                const isSwitching = switchingAccountId === acc.id;
+
+                return (
+                  <button
+                    key={acc.id}
+                    type="button"
+                    onClick={() => handleSwitchAccount(acc)}
+                    disabled={Boolean(switchingAccountId)}
+                    className={`flex w-full items-center justify-between rounded-2xl border px-3.5 py-3 text-left transition ${
+                      isActive
+                        ? "border-indigo-500/40 bg-indigo-500/10"
+                        : "border-zinc-800/80 bg-zinc-900/60 hover:bg-zinc-800/80"
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <Avatar
+                        username={acc.username}
+                        avatarUrl={acc.avatar_url}
+                        size="md"
+                        ring={isActive}
+                      />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-zinc-100">
+                          {acc.username}
+                        </p>
+                        {acc.email && (
+                          <p className="truncate text-xs text-zinc-500">
+                            {acc.email}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {isSwitching ? (
+                      <Loader2 className="h-5 w-5 shrink-0 animate-spin text-indigo-400" />
+                    ) : isActive ? (
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-indigo-500 text-white">
+                        <Check className="h-3.5 w-3.5" />
+                      </span>
+                    ) : (
+                      <span className="h-5 w-5 shrink-0 rounded-full border border-zinc-700" />
+                    )}
+                  </button>
+                );
+              })}
+
+              {/* 新增或登入其他帳戶按鈕 */}
+              <button
+                type="button"
+                onClick={handleStartAddAccount}
+                className="flex w-full items-center gap-3 rounded-2xl border border-dashed border-zinc-800 px-3.5 py-3 text-left transition hover:border-indigo-500/50 hover:bg-zinc-900/80"
+              >
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-zinc-700 bg-zinc-900 text-zinc-200">
+                  <Plus className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-zinc-100">
+                    新增帳戶
+                  </p>
+                  <p className="text-xs text-zinc-500">
+                    登入現有帳戶或註冊新的個人檔案
+                  </p>
+                </div>
+              </button>
+            </div>
+
+            {/* 底部快捷功能列 */}
+            <div className="mt-4 grid grid-cols-2 gap-2 border-t border-zinc-800/80 pt-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAccountSwitcher(false);
+                  avatarInputRef.current?.click();
+                }}
+                className="flex items-center justify-center gap-1.5 rounded-xl bg-zinc-900 py-2.5 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800"
+              >
+                <Camera className="h-3.5 w-3.5 text-indigo-400" />
+                更換目前頭像
+              </button>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="flex items-center justify-center gap-1.5 rounded-xl bg-zinc-900 py-2.5 text-xs font-medium text-rose-400 transition hover:bg-rose-950/40"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                登出此帳戶
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
