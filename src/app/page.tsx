@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import type { User } from "@supabase/supabase-js";
 import { LogOut, MessageCircle, RefreshCw, UserPlus } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { Profile } from "@/types/chat";
@@ -19,21 +20,33 @@ export default function Home() {
   const [authError, setAuthError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const loadUserAndContacts = async (userId: string) => {
+  const loadUserAndContacts = async (user: User) => {
     let { data: profile } = await supabase
       .from("profiles")
       .select("*")
-      .eq("id", userId)
+      .eq("id", user.id)
       .single();
 
     if (!profile) {
-      await new Promise((resolve) => setTimeout(resolve, 600));
-      const retry = await supabase
+      const metaName =
+        typeof user.user_metadata?.username === "string"
+          ? user.user_metadata.username.trim()
+          : "";
+      const fallbackName =
+        metaName || (user.email ? user.email.split("@")[0] : "使用者");
+
+      const { data: created, error: createError } = await supabase
         .from("profiles")
-        .select("*")
-        .eq("id", userId)
+        .upsert({ id: user.id, username: fallbackName })
+        .select()
         .single();
-      profile = retry.data;
+
+      if (createError) {
+        setAuthError(`無法建立個人資料：${createError.message}`);
+        setLoading(false);
+        return;
+      }
+      profile = created;
     }
 
     if (profile) {
@@ -41,7 +54,7 @@ export default function Home() {
       const { data: allProfiles } = await supabase
         .from("profiles")
         .select("*")
-        .neq("id", userId)
+        .neq("id", user.id)
         .order("username", { ascending: true });
 
       if (allProfiles) {
@@ -54,7 +67,7 @@ export default function Home() {
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (session?.user) {
-        loadUserAndContacts(session.user.id);
+        loadUserAndContacts(session.user);
       } else {
         setLoading(false);
       }
@@ -64,7 +77,7 @@ export default function Home() {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
       if (session?.user) {
-        loadUserAndContacts(session.user.id);
+        loadUserAndContacts(session.user);
       } else {
         setCurrentUser(null);
         setContacts([]);
@@ -84,7 +97,7 @@ export default function Home() {
     try {
       if (isSignUp) {
         const displayName = username.trim() || email.split("@")[0];
-        const { error } = await supabase.auth.signUp({
+        const { data, error } = await supabase.auth.signUp({
           email: email.trim(),
           password,
           options: {
@@ -92,12 +105,18 @@ export default function Home() {
           },
         });
         if (error) throw error;
+        if (data.user && !data.session) {
+          setAuthError("請先至信箱點擊驗證連結，或到 Supabase 關閉 Confirm email");
+        }
       } else {
-        const { error } = await supabase.auth.signInWithPassword({
+        const { data, error } = await supabase.auth.signInWithPassword({
           email: email.trim(),
           password,
         });
         if (error) throw error;
+        if (data.user) {
+          await loadUserAndContacts(data.user);
+        }
       }
     } catch (err: unknown) {
       const message =
