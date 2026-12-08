@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
@@ -17,8 +17,10 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import type { RealtimeChannel } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import { Message, Profile } from "@/types/chat";
+import Avatar from "@/components/Avatar";
 
 interface ChatWindowProps {
   currentUser: Profile;
@@ -50,11 +52,55 @@ export default function ChatWindow({
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
   const [replyTarget, setReplyTarget] = useState<Message | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [isPeerTyping, setIsPeerTyping] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const mediaInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const typingChannelRef = useRef<RealtimeChannel | null>(null);
+  const lastTypingSentRef = useRef<number>(0);
+  const stopTypingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const peerTypingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
+
+  // 將對方傳來的未讀訊息標記為已讀
+  const markIncomingAsRead = useCallback(async () => {
+    if (
+      typeof document !== "undefined" &&
+      document.visibilityState !== "visible"
+    ) {
+      return;
+    }
+
+    const now = new Date().toISOString();
+    setMessages((prev) => {
+      const hasUnread = prev.some(
+        (m) =>
+          m.sender_id === receiver.id &&
+          m.receiver_id === currentUser.id &&
+          !m.read_at
+      );
+      if (!hasUnread) return prev;
+      return prev.map((m) =>
+        m.sender_id === receiver.id &&
+        m.receiver_id === currentUser.id &&
+        !m.read_at
+          ? { ...m, read_at: now }
+          : m
+      );
+    });
+
+    await supabase
+      .from("messages")
+      .update({ read_at: now })
+      .eq("sender_id", receiver.id)
+      .eq("receiver_id", currentUser.id)
+      .is("read_at", null);
+  }, [currentUser.id, receiver.id]);
+
+  // 載入歷史訊息 + 監聽新增與已讀／收回狀態更新
   useEffect(() => {
     let active = true;
 
@@ -69,6 +115,7 @@ export default function ChatWindow({
 
       if (active && data) {
         setMessages(data as Message[]);
+        markIncomingAsRead();
       }
     };
 
@@ -92,9 +139,15 @@ export default function ChatWindow({
               newMsg.receiver_id === currentUser.id);
 
           if (isRelevant) {
+            if (newMsg.sender_id === receiver.id) {
+              setIsPeerTyping(false);
+            }
             setMessages((prev) =>
               prev.some((m) => m.id === newMsg.id) ? prev : [...prev, newMsg]
             );
+            if (newMsg.sender_id === receiver.id) {
+              markIncomingAsRead();
+            }
           }
         }
       )
@@ -114,15 +167,96 @@ export default function ChatWindow({
       )
       .subscribe();
 
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        markIncomingAsRead();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("focus", handleVisibility);
+
     return () => {
       active = false;
       supabase.removeChannel(channel);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("focus", handleVisibility);
+    };
+  }, [currentUser.id, receiver.id, markIncomingAsRead]);
+
+  // 建立雙方共用的「正在輸入中」即時廣播頻道
+  useEffect(() => {
+    setIsPeerTyping(false);
+    const roomId = [currentUser.id, receiver.id].sort().join("-");
+    const typingChannel = supabase.channel(`typing-${roomId}`);
+
+    typingChannel
+      .on("broadcast", { event: "typing" }, ({ payload }) => {
+        if (payload?.userId !== receiver.id) return;
+
+        if (payload.isTyping) {
+          setIsPeerTyping(true);
+          if (peerTypingTimeoutRef.current) {
+            clearTimeout(peerTypingTimeoutRef.current);
+          }
+          peerTypingTimeoutRef.current = setTimeout(() => {
+            setIsPeerTyping(false);
+          }, 3500);
+        } else {
+          setIsPeerTyping(false);
+          if (peerTypingTimeoutRef.current) {
+            clearTimeout(peerTypingTimeoutRef.current);
+          }
+        }
+      })
+      .subscribe();
+
+    typingChannelRef.current = typingChannel;
+
+    return () => {
+      if (stopTypingTimerRef.current) clearTimeout(stopTypingTimerRef.current);
+      if (peerTypingTimeoutRef.current)
+        clearTimeout(peerTypingTimeoutRef.current);
+      supabase.removeChannel(typingChannel);
+      typingChannelRef.current = null;
     };
   }, [currentUser.id, receiver.id]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length]);
+  }, [messages.length, isPeerTyping]);
+
+  const sendTypingSignal = (typing: boolean) => {
+    const channel = typingChannelRef.current;
+    if (!channel) return;
+    channel.send({
+      type: "broadcast",
+      event: "typing",
+      payload: { userId: currentUser.id, isTyping: typing },
+    });
+  };
+
+  const handleTextChange = (value: string) => {
+    setText(value);
+
+    if (!value.trim()) {
+      if (stopTypingTimerRef.current) clearTimeout(stopTypingTimerRef.current);
+      lastTypingSentRef.current = 0;
+      sendTypingSignal(false);
+      return;
+    }
+
+    const now = Date.now();
+    if (now - lastTypingSentRef.current > 1500) {
+      lastTypingSentRef.current = now;
+      sendTypingSignal(true);
+    }
+
+    if (stopTypingTimerRef.current) clearTimeout(stopTypingTimerRef.current);
+    stopTypingTimerRef.current = setTimeout(() => {
+      lastTypingSentRef.current = 0;
+      sendTypingSignal(false);
+    }, 2500);
+  };
 
   const handleFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
     setUploadError("");
@@ -166,6 +300,10 @@ export default function ChatWindow({
     e.preventDefault();
     if (sending) return;
     if (!text.trim() && !selectedFile) return;
+
+    if (stopTypingTimerRef.current) clearTimeout(stopTypingTimerRef.current);
+    lastTypingSentRef.current = 0;
+    sendTypingSignal(false);
 
     setSending(true);
     setUploadError("");
@@ -334,6 +472,15 @@ export default function ChatWindow({
     (m) => !m.deleted_by?.includes(currentUser.id)
   );
 
+  // 找出最後一則已讀的我方訊息 ID，以及整體最後一則訊息 ID
+  const lastReadOutgoingId = [...visibleMessages]
+    .reverse()
+    .find(
+      (m) => m.sender_id === currentUser.id && !m.is_unsent && Boolean(m.read_at)
+    )?.id;
+
+  const lastOverallMessage = visibleMessages[visibleMessages.length - 1];
+
   return (
     <div
       className="flex h-full flex-col bg-[#09090b]"
@@ -349,18 +496,25 @@ export default function ChatWindow({
           >
             <ArrowLeft className="h-5 w-5" />
           </button>
-          <div className="rounded-full bg-gradient-to-tr from-amber-500 via-fuchsia-500 to-indigo-500 p-[2px]">
-            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#121215] text-sm font-bold text-white">
-              {receiver.username.charAt(0).toUpperCase()}
-            </div>
-          </div>
+          <Avatar
+            username={receiver.username}
+            avatarUrl={receiver.avatar_url}
+            size="md"
+            ring
+          />
           <div>
             <h2 className="text-sm font-semibold tracking-wide text-zinc-100">
               {receiver.username}
             </h2>
-            <p className="text-[11px] text-emerald-400/90">
-              雙擊送愛心 · 點選訊息可收回或刪除
-            </p>
+            {isPeerTyping ? (
+              <p className="animate-pulse text-[11px] font-medium text-indigo-400">
+                正在輸入中...
+              </p>
+            ) : (
+              <p className="text-[11px] text-emerald-400/90">
+                雙擊送愛心 · 點選訊息可收回或刪除
+              </p>
+            )}
           </div>
         </div>
       </header>
@@ -369,10 +523,13 @@ export default function ChatWindow({
       <div className="flex-1 space-y-3.5 overflow-y-auto px-4 py-4">
         {visibleMessages.length === 0 && (
           <div className="flex h-full flex-col items-center justify-center text-center text-zinc-500">
-            <div className="mb-3 rounded-full bg-gradient-to-tr from-amber-500 via-fuchsia-500 to-indigo-500 p-[2px]">
-              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#121215] text-xl font-bold text-white">
-                {receiver.username.charAt(0).toUpperCase()}
-              </div>
+            <div className="mb-3">
+              <Avatar
+                username={receiver.username}
+                avatarUrl={receiver.avatar_url}
+                size="lg"
+                ring
+              />
             </div>
             <p className="text-sm font-medium text-zinc-200">
               {receiver.username}
@@ -389,6 +546,13 @@ export default function ChatWindow({
           const isVideo = msg.file_type?.startsWith("video/");
           const isAudio = msg.file_type?.startsWith("audio/");
           const isMenuOpen = activeMenuId === msg.id;
+
+          const showReadReceipt = isMine && msg.id === lastReadOutgoingId;
+          const showDeliveredReceipt =
+            isMine &&
+            !msg.is_unsent &&
+            !msg.read_at &&
+            lastOverallMessage?.id === msg.id;
 
           if (msg.is_unsent) {
             return (
@@ -561,7 +725,7 @@ export default function ChatWindow({
                   )}
                 </div>
 
-                {/* IG 操作按鈕（回覆 / 收回 / 刪除 / 表情） */}
+                {/* IG 操作按鈕 */}
                 <div className="flex shrink-0 items-center gap-0.5 opacity-80 transition sm:opacity-0 sm:group-hover:opacity-100">
                   <button
                     type="button"
@@ -587,6 +751,26 @@ export default function ChatWindow({
                   </button>
                 </div>
               </div>
+
+              {/* IG 已讀 / 已送達狀態列 */}
+              {(showReadReceipt || showDeliveredReceipt) && (
+                <div
+                  className={`pr-1 text-[11px] font-medium ${
+                    msg.reaction ? "mt-3.5" : "mt-1"
+                  } ${showReadReceipt ? "text-zinc-400" : "text-zinc-600"}`}
+                >
+                  {showReadReceipt
+                    ? `已讀 ${
+                        msg.read_at
+                          ? new Date(msg.read_at).toLocaleTimeString([], {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })
+                          : ""
+                      }`
+                    : "已送達"}
+                </div>
+              )}
 
               {/* 彈出式 IG 互動選單 */}
               {isMenuOpen && (
@@ -656,6 +840,23 @@ export default function ChatWindow({
             </div>
           );
         })}
+
+        {/* 對方正在輸入中動態氣泡 */}
+        {isPeerTyping && (
+          <div className="flex items-center gap-2">
+            <Avatar
+              username={receiver.username}
+              avatarUrl={receiver.avatar_url}
+              size="xs"
+            />
+            <div className="flex items-center gap-1 rounded-2xl rounded-bl-sm border border-zinc-800/90 bg-[#18181d] px-3.5 py-2.5">
+              <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-zinc-400 [animation-delay:-0.3s]" />
+              <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-zinc-400 [animation-delay:-0.15s]" />
+              <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-zinc-400" />
+            </div>
+          </div>
+        )}
+
         <div ref={bottomRef} />
       </div>
 
@@ -764,7 +965,7 @@ export default function ChatWindow({
         <input
           type="text"
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => handleTextChange(e.target.value)}
           placeholder={selectedFile ? "輸入附加說明（選填）..." : "傳送訊息..."}
           disabled={sending}
           className="flex-1 rounded-full border border-zinc-800 bg-zinc-900/90 px-4 py-2 text-sm text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-indigo-500 disabled:opacity-50"
