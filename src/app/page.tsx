@@ -1,206 +1,321 @@
-'use client';
+"use client";
 
-import { useEffect, useState } from 'react';
-import { LogOut, MessageSquare } from 'lucide-react';
-import { Session } from '@supabase/supabase-js';
-import { supabase } from '@/lib/supabase';
-import { Profile } from '@/types/chat';
-import ChatWindow from '@/components/ChatWindow';
+import { useEffect, useState } from "react";
+import { LogOut, MessageCircle, RefreshCw, UserPlus } from "lucide-react";
+import { supabase } from "@/lib/supabase";
+import { Profile } from "@/types/chat";
+import ChatWindow from "@/components/ChatWindow";
 
-export default function HomePage() {
-  const [session, setSession] = useState<Session | null>(null);
-  const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [selectedPeer, setSelectedPeer] = useState<Profile | null>(null);
+export default function Home() {
+  const [currentUser, setCurrentUser] = useState<Profile | null>(null);
+  const [contacts, setContacts] = useState<Profile[]>([]);
+  const [selectedUser, setSelectedUser] = useState<Profile | null>(null);
+  const [loading, setLoading] = useState(true);
 
-  // 登入表單狀態
   const [isSignUp, setIsSignUp] = useState(false);
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [username, setUsername] = useState('');
-  const [authError, setAuthError] = useState('');
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [username, setUsername] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const loadUserAndContacts = async (userId: string) => {
+    let { data: profile } = await supabase
+      .from("profiles")
+      .select("*")
+      .eq("id", userId)
+      .single();
+
+    if (!profile) {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      const retry = await supabase
+        .from("profiles")
+        .select("*")
+        .eq("id", userId)
+        .single();
+      profile = retry.data;
+    }
+
+    if (profile) {
+      setCurrentUser(profile as Profile);
+      const { data: allProfiles } = await supabase
+        .from("profiles")
+        .select("*")
+        .neq("id", userId)
+        .order("username", { ascending: true });
+
+      if (allProfiles) {
+        setContacts(allProfiles as Profile[]);
+      }
+    }
+    setLoading(false);
+  };
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => setSession(session));
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (session?.user) {
+        loadUserAndContacts(session.user.id);
+      } else {
+        setLoading(false);
+      }
+    });
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => setSession(session));
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user) {
+        loadUserAndContacts(session.user.id);
+      } else {
+        setCurrentUser(null);
+        setContacts([]);
+        setSelectedUser(null);
+        setLoading(false);
+      }
+    });
 
     return () => subscription.unsubscribe();
   }, []);
 
-  // 取得其他使用者作為聯絡人列表
-  useEffect(() => {
-    if (!session?.user) return;
-
-    const loadProfiles = async () => {
-      const { data } = await supabase
-        .from('profiles')
-        .select('*')
-        .neq('id', session.user.id)
-        .order('username');
-
-      if (data) setProfiles(data);
-    };
-
-    loadProfiles();
-  }, [session]);
-
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
-    setAuthError('');
+    setAuthError("");
+    setSubmitting(true);
 
-    const { error } = isSignUp
-      ? await supabase.auth.signUp({
-          email,
+    try {
+      if (isSignUp) {
+        const displayName = username.trim() || email.split("@")[0];
+        const { error } = await supabase.auth.signUp({
+          email: email.trim(),
           password,
-          options: { data: { username: username || email.split('@')[0] } },
-        })
-      : await supabase.auth.signInWithPassword({ email, password });
-
-    if (error) setAuthError(error.message);
+          options: {
+            data: { username: displayName },
+          },
+        });
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.auth.signInWithPassword({
+          email: email.trim(),
+          password,
+        });
+        if (error) throw error;
+      }
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : "驗證失敗，請檢查帳號或密碼";
+      setAuthError(message);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  // 未登入畫面
-  if (!session) {
+  const handleRefreshContacts = async () => {
+    if (!currentUser) return;
+    const { data } = await supabase
+      .from("profiles")
+      .select("*")
+      .neq("id", currentUser.id)
+      .order("username", { ascending: true });
+    if (data) setContacts(data as Profile[]);
+  };
+
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+  };
+
+  if (loading) {
     return (
-      <main className="min-h-screen flex items-center justify-center bg-zinc-100 p-4">
-        <div className="w-full max-w-sm bg-white p-6 rounded-2xl shadow-sm border border-zinc-200">
-          <div className="flex items-center gap-2 mb-6">
-            <div className="p-2 bg-blue-500 rounded-xl text-white">
-              <MessageSquare className="w-5 h-5" />
-            </div>
-            <h1 className="text-xl font-bold text-zinc-900">Mini Message</h1>
-          </div>
-
-          <form onSubmit={handleAuth} className="space-y-3">
-            {isSignUp && (
-              <input
-                type="text"
-                placeholder="顯示暱稱"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                required
-                className="w-full px-3.5 py-2 text-sm text-zinc-900 border border-zinc-300 rounded-xl focus:outline-none focus:border-blue-500"
-              />
-            )}
-            <input
-              type="email"
-              placeholder="Email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              className="w-full px-3.5 py-2 text-sm text-zinc-900 border border-zinc-300 rounded-xl focus:outline-none focus:border-blue-500"
-            />
-            <input
-              type="password"
-              placeholder="密碼（至少 6 碼）"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              className="w-full px-3.5 py-2 text-sm text-zinc-900 border border-zinc-300 rounded-xl focus:outline-none focus:border-blue-500"
-            />
-            {authError && <p className="text-xs text-red-500">{authError}</p>}
-            <button
-              type="submit"
-              className="w-full py-2.5 bg-blue-500 text-white text-sm font-medium rounded-xl hover:bg-blue-600 transition"
-            >
-              {isSignUp ? '建立帳號' : '登入'}
-            </button>
-          </form>
-
-          <button
-            onClick={() => setIsSignUp(!isSignUp)}
-            className="w-full mt-4 text-xs text-zinc-500 hover:text-zinc-800"
-          >
-            {isSignUp ? '已有帳號？點此登入' : '還沒有帳號？點此註冊'}
-          </button>
-        </div>
-      </main>
+      <div className="flex h-[100dvh] items-center justify-center bg-gray-50">
+        <p className="text-sm text-gray-500">載入中...</p>
+      </div>
     );
   }
 
-  // 已登入：桌面版左右分欄 / 手機版切換視圖
-  return (
-    <main className="h-screen flex bg-zinc-100 md:p-4">
-      <div className="w-full max-w-5xl mx-auto bg-white md:rounded-2xl md:border md:border-zinc-200 shadow-sm flex overflow-hidden">
-        {/* 左側聯絡人清單 */}
-        <aside
-          className={`w-full md:w-80 border-r border-zinc-200 flex flex-col bg-zinc-50/50 ${
-            selectedPeer ? 'hidden md:flex' : 'flex'
-          }`}
-        >
-          <div className="p-4 border-b border-zinc-200 flex items-center justify-between">
-            <h1 className="text-lg font-bold text-zinc-900">訊息</h1>
+  if (!currentUser) {
+    return (
+      <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-gray-50 px-4">
+        <div className="w-full max-w-sm rounded-3xl border border-gray-200 bg-white p-7 shadow-sm">
+          <div className="mb-6 flex flex-col items-center text-center">
+            <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-500 text-white shadow-md">
+              <MessageCircle className="h-8 w-8" />
+            </div>
+            <h1 className="text-2xl font-bold text-gray-900">Mini Message</h1>
+            <p className="mt-1 text-sm text-gray-500">
+              {isSignUp ? "建立新帳號開始聊天" : "登入你的帳號"}
+            </p>
+          </div>
+
+          <form onSubmit={handleAuth} className="space-y-4">
+            {isSignUp && (
+              <div>
+                <label className="mb-1 block text-xs font-medium text-gray-700">
+                  顯示名稱
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="例如：小明"
+                  className="w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-sm outline-none focus:border-blue-500"
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-gray-700">
+                Email
+              </label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-sm outline-none focus:border-blue-500"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-gray-700">
+                密碼（至少 6 個字元）
+              </label>
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                className="w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-sm outline-none focus:border-blue-500"
+              />
+            </div>
+
+            {authError && (
+              <p className="rounded-lg bg-red-50 p-2.5 text-xs text-red-600">
+                {authError}
+              </p>
+            )}
+
             <button
-              onClick={() => supabase.auth.signOut()}
-              className="p-2 text-zinc-500 hover:text-zinc-800 hover:bg-zinc-200/60 rounded-full"
-              title="登出"
+              type="submit"
+              disabled={submitting}
+              className="w-full rounded-xl bg-blue-500 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-600 disabled:opacity-50"
             >
-              <LogOut className="w-4 h-4" />
+              {submitting
+                ? "處理中..."
+                : isSignUp
+                ? "註冊並登入"
+                : "登入"}
+            </button>
+          </form>
+
+          <div className="mt-5 text-center">
+            <button
+              type="button"
+              onClick={() => {
+                setIsSignUp(!isSignUp);
+                setAuthError("");
+              }}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 hover:underline"
+            >
+              <UserPlus className="h-3.5 w-3.5" />
+              {isSignUp ? "已有帳號？點此登入" : "還沒有帳號？免費註冊"}
             </button>
           </div>
-
-          <div className="flex-1 overflow-y-auto divide-y divide-zinc-100">
-            {profiles.length === 0 ? (
-              <p className="p-6 text-center text-sm text-zinc-400">
-                目前沒有其他聯絡人，請開啟無痕視窗註冊第二個帳號測試。
-              </p>
-            ) : (
-              profiles.map((profile) => (
-                <button
-                  key={profile.id}
-                  onClick={() => setSelectedPeer(profile)}
-                  className={`w-full flex items-center gap-3 px-4 py-3 text-left transition ${
-                    selectedPeer?.id === profile.id ? 'bg-blue-500 text-white' : 'hover:bg-zinc-100'
-                  }`}
-                >
-                  <div
-                    className={`w-10 h-10 rounded-full flex items-center justify-center font-semibold ${
-                      selectedPeer?.id === profile.id
-                        ? 'bg-white/20 text-white'
-                        : 'bg-zinc-200 text-zinc-700'
-                    }`}
-                  >
-                    {profile.username[0]?.toUpperCase()}
-                  </div>
-                  <div className="truncate">
-                    <p
-                      className={`font-medium text-sm ${
-                        selectedPeer?.id === profile.id ? 'text-white' : 'text-zinc-900'
-                      }`}
-                    >
-                      {profile.username}
-                    </p>
-                    <p
-                      className={`text-xs truncate ${
-                        selectedPeer?.id === profile.id ? 'text-blue-100' : 'text-zinc-400'
-                      }`}
-                    >
-                      點擊開始即時對話
-                    </p>
-                  </div>
-                </button>
-              ))
-            )}
-          </div>
-        </aside>
-
-        {/* 右側對話視窗 */}
-        <section className={`flex-1 ${!selectedPeer ? 'hidden md:flex' : 'flex'} flex-col`}>
-          {selectedPeer ? (
-            <ChatWindow
-              currentUserId={session.user.id}
-              peer={selectedPeer}
-              onBack={() => setSelectedPeer(null)}
-            />
-          ) : (
-            <div className="flex-1 flex items-center justify-center text-sm text-zinc-400">
-              從左側選擇一位聯絡人開始傳送訊息
-            </div>
-          )}
-        </section>
+        </div>
       </div>
+    );
+  }
+
+  return (
+    <main className="mx-auto flex h-[100dvh] max-w-5xl bg-white shadow-sm">
+      <aside
+        className={`flex w-full flex-col border-r border-gray-200 md:w-80 ${
+          selectedUser ? "hidden md:flex" : "flex"
+        }`}
+      >
+        <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3.5">
+          <div>
+            <h1 className="text-lg font-bold text-gray-900">訊息</h1>
+            <p className="text-xs text-gray-500">
+              目前身分：{currentUser.username}
+            </p>
+          </div>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={handleRefreshContacts}
+              className="rounded-full p-2 text-gray-500 hover:bg-gray-100"
+              title="重新整理聯絡人"
+            >
+              <RefreshCw className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="rounded-full p-2 text-red-500 hover:bg-red-50"
+              title="登出"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex-1 divide-y divide-gray-100 overflow-y-auto">
+          {contacts.length === 0 ? (
+            <div className="p-6 text-center text-sm text-gray-400">
+              <p>目前沒有其他聯絡人。</p>
+              <p className="mt-1 text-xs">
+                請用手機無痕分頁再註冊第二個測試帳號，並點上方重新整理按鈕。
+              </p>
+            </div>
+          ) : (
+            contacts.map((contact) => (
+              <button
+                key={contact.id}
+                type="button"
+                onClick={() => setSelectedUser(contact)}
+                className={`flex w-full items-center gap-3 px-4 py-3.5 text-left transition hover:bg-gray-50 ${
+                  selectedUser?.id === contact.id ? "bg-blue-50" : ""
+                }`}
+              >
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-blue-500 font-semibold text-white">
+                  {contact.username.charAt(0).toUpperCase()}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-semibold text-gray-900">
+                    {contact.username}
+                  </p>
+                  <p className="truncate text-xs text-gray-500">
+                    點擊開始即時對話
+                  </p>
+                </div>
+              </button>
+            ))
+          )}
+        </div>
+      </aside>
+
+      <section
+        className={`flex-1 ${
+          selectedUser
+            ? "block"
+            : "hidden md:flex md:items-center md:justify-center"
+        }`}
+      >
+        {selectedUser ? (
+          <ChatWindow
+            currentUser={currentUser}
+            receiver={selectedUser}
+            onBack={() => setSelectedUser(null)}
+          />
+        ) : (
+          <div className="text-center text-gray-400">
+            <MessageCircle className="mx-auto mb-2 h-10 w-10 opacity-40" />
+            <p className="text-sm">從左側選擇一位聯絡人開始聊天</p>
+          </div>
+        )}
+      </section>
     </main>
   );
 }
