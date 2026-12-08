@@ -30,7 +30,11 @@ import {
 } from "lucide-react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
-import { AppSettings, playMessageChime } from "@/lib/settings";
+import {
+  AppSettings,
+  playMessageChime,
+  playSendChime,
+} from "@/lib/settings";
 import { UI_TEXT } from "@/lib/i18n";
 import { Message, Profile } from "@/types/chat";
 import Avatar from "@/components/Avatar";
@@ -47,6 +51,8 @@ interface ChatWindowProps {
   friends: Profile[];
   settings: AppSettings;
   onBack: () => void;
+  onMessagesRead?: (friendId: string) => void;
+  onMessageSent?: (message: Message) => void;
 }
 
 interface PendingAttachment {
@@ -225,6 +231,8 @@ export default function ChatWindow({
   friends,
   settings,
   onBack,
+  onMessagesRead,
+  onMessageSent,
 }: ChatWindowProps) {
   const t = UI_TEXT[settings.language];
 
@@ -306,6 +314,13 @@ export default function ChatWindow({
     setTimeout(() => {
       setToastText((prev) => (prev === msg ? "" : prev));
     }, 2200);
+  };
+
+  const notifySentFeedback = (insertedMsg: Message) => {
+    if (settings.sendSoundEnabled) {
+      playSendChime();
+    }
+    onMessageSent?.(insertedMsg);
   };
 
   const activateReplyForMessage = (msg: Message) => {
@@ -446,13 +461,14 @@ export default function ChatWindow({
   }, [lightboxState]);
 
   const markIncomingAsRead = useCallback(async () => {
-    if (!settings.readReceiptsEnabled) return;
     if (
       typeof document !== "undefined" &&
       document.visibilityState !== "visible"
     ) {
       return;
     }
+
+    onMessagesRead?.(receiver.id);
 
     const now = new Date().toISOString();
     setMessages((prev) => {
@@ -478,7 +494,7 @@ export default function ChatWindow({
       .eq("sender_id", receiver.id)
       .eq("receiver_id", currentUser.id)
       .is("read_at", null);
-  }, [currentUser.id, receiver.id, settings.readReceiptsEnabled]);
+  }, [currentUser.id, receiver.id, onMessagesRead]);
 
   useEffect(() => {
     let active = true;
@@ -520,7 +536,11 @@ export default function ChatWindow({
           if (isRelevant) {
             if (newMsg.sender_id === receiver.id) {
               setIsPeerTyping(false);
-              if (settings.soundEnabled) {
+              if (
+                settings.soundEnabled &&
+                typeof document !== "undefined" &&
+                document.visibilityState === "visible"
+              ) {
                 playMessageChime();
               }
             }
@@ -818,11 +838,11 @@ export default function ChatWindow({
       if (insertErr) throw new Error(insertErr.message);
 
       if (inserted) {
+        const typedMsg = inserted as Message;
         setMessages((prev) =>
-          prev.some((m) => m.id === inserted.id)
-            ? prev
-            : [...prev, inserted as Message]
+          prev.some((m) => m.id === typedMsg.id) ? prev : [...prev, typedMsg]
         );
+        notifySentFeedback(typedMsg);
       }
 
       setReplyTarget(null);
@@ -891,11 +911,11 @@ export default function ChatWindow({
       if (error) throw new Error(error.message);
 
       if (inserted) {
+        const typedMsg = inserted as Message;
         setMessages((prev) =>
-          prev.some((m) => m.id === inserted.id)
-            ? prev
-            : [...prev, inserted as Message]
+          prev.some((m) => m.id === typedMsg.id) ? prev : [...prev, typedMsg]
         );
+        notifySentFeedback(typedMsg);
       }
       setReplyTarget(null);
     } catch (err: unknown) {
@@ -930,11 +950,11 @@ export default function ChatWindow({
       if (error) throw new Error(error.message);
 
       if (inserted) {
+        const typedMsg = inserted as Message;
         setMessages((prev) =>
-          prev.some((m) => m.id === inserted.id)
-            ? prev
-            : [...prev, inserted as Message]
+          prev.some((m) => m.id === typedMsg.id) ? prev : [...prev, typedMsg]
         );
+        notifySentFeedback(typedMsg);
       }
       setReplyTarget(null);
     } catch (err: unknown) {
@@ -979,7 +999,6 @@ export default function ChatWindow({
 
         let usedCaptionAndReply = false;
 
-        // 1. 圖片：2 張以上合併為 IG 拼貼多圖訊息；1 張則維持單圖訊息
         if (imageUploads.length >= 2) {
           const totalSize = imageUploads.reduce((acc, cur) => acc + cur.size, 0);
           const { data: inserted, error: insertErr } = await supabase
@@ -1000,11 +1019,13 @@ export default function ChatWindow({
 
           if (insertErr) throw new Error(insertErr.message);
           if (inserted) {
+            const typedMsg = inserted as Message;
             setMessages((prev) =>
-              prev.some((m) => m.id === inserted.id)
+              prev.some((m) => m.id === typedMsg.id)
                 ? prev
-                : [...prev, inserted as Message]
+                : [...prev, typedMsg]
             );
+            notifySentFeedback(typedMsg);
           }
           usedCaptionAndReply = true;
         } else if (imageUploads.length === 1) {
@@ -1027,16 +1048,17 @@ export default function ChatWindow({
 
           if (insertErr) throw new Error(insertErr.message);
           if (inserted) {
+            const typedMsg = inserted as Message;
             setMessages((prev) =>
-              prev.some((m) => m.id === inserted.id)
+              prev.some((m) => m.id === typedMsg.id)
                 ? prev
-                : [...prev, inserted as Message]
+                : [...prev, typedMsg]
             );
+            notifySentFeedback(typedMsg);
           }
           usedCaptionAndReply = true;
         }
 
-        // 2. 影片或其他檔案
         for (const other of otherUploads) {
           const { data: inserted, error: insertErr } = await supabase
             .from("messages")
@@ -1056,11 +1078,13 @@ export default function ChatWindow({
 
           if (insertErr) throw new Error(insertErr.message);
           if (inserted) {
+            const typedMsg = inserted as Message;
             setMessages((prev) =>
-              prev.some((m) => m.id === inserted.id)
+              prev.some((m) => m.id === typedMsg.id)
                 ? prev
-                : [...prev, inserted as Message]
+                : [...prev, typedMsg]
             );
+            notifySentFeedback(typedMsg);
           }
           usedCaptionAndReply = true;
         }
@@ -1096,11 +1120,11 @@ export default function ChatWindow({
       if (insertErr) throw new Error(insertErr.message);
 
       if (inserted) {
+        const typedMsg = inserted as Message;
         setMessages((prev) =>
-          prev.some((m) => m.id === inserted.id)
-            ? prev
-            : [...prev, inserted as Message]
+          prev.some((m) => m.id === typedMsg.id) ? prev : [...prev, typedMsg]
         );
+        notifySentFeedback(typedMsg);
       }
 
       setText("");
@@ -1382,15 +1406,23 @@ export default function ChatWindow({
     setForwardingToId(targetFriend.id);
 
     try {
-      await supabase.from("messages").insert({
-        sender_id: currentUser.id,
-        receiver_id: targetFriend.id,
-        content: forwardTarget.content || "",
-        file_url: forwardTarget.file_url || null,
-        file_name: forwardTarget.file_name || null,
-        file_type: forwardTarget.file_type || null,
-        file_size: forwardTarget.file_size || null,
-      });
+      const { data: inserted } = await supabase
+        .from("messages")
+        .insert({
+          sender_id: currentUser.id,
+          receiver_id: targetFriend.id,
+          content: forwardTarget.content || "",
+          file_url: forwardTarget.file_url || null,
+          file_name: forwardTarget.file_name || null,
+          file_type: forwardTarget.file_type || null,
+          file_size: forwardTarget.file_size || null,
+        })
+        .select()
+        .single();
+
+      if (inserted) {
+        notifySentFeedback(inserted as Message);
+      }
       setForwardTarget(null);
       showToast(`${t.forwardedToast} → ${targetFriend.username}`);
     } finally {
@@ -1427,7 +1459,6 @@ export default function ChatWindow({
       ? "text-[16px]"
       : "text-[14.5px]";
 
-  // 依據連續訊息群組動態產生 IG 氣泡圓角
   const getIgBubbleRadius = (
     isMine: boolean,
     samePrev: boolean,
@@ -1498,7 +1529,6 @@ export default function ChatWindow({
             : "border border-white/10 bg-[#202026]/90 px-3.5 py-2 text-zinc-100 shadow-sm backdrop-blur-md"
         }`}
       >
-        {/* 多張圖片 IG 拼貼網格 */}
         {isGallery && galleryUrls.length > 0 && (
           <div
             className={`grid gap-1 overflow-hidden rounded-[18px] ${
@@ -1543,7 +1573,6 @@ export default function ChatWindow({
           </div>
         )}
 
-        {/* 單張圖片（點擊開啟全螢幕燈箱） */}
         {msg.file_url && isImage && (
           <button
             type="button"
@@ -1637,7 +1666,6 @@ export default function ChatWindow({
           </div>
         )}
 
-        {/* 雙擊愛心中央彈跳特效 */}
         {heartBurstMsgId === msg.id && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/15">
             <span className="animate-ping text-4xl drop-shadow-lg">❤️</span>
@@ -1891,7 +1919,6 @@ export default function ChatWindow({
                 isSameSenderAsPrev ? "mt-0.5" : "mt-3"
               }`}
             >
-              {/* IG 置中時段分隔標籤 */}
               {showTimeDivider && (
                 <div className="my-2.5 text-center">
                   <span className="rounded-full bg-black/35 px-2.5 py-0.5 text-[11px] font-medium text-zinc-300/80 backdrop-blur-sm">
@@ -1900,7 +1927,6 @@ export default function ChatWindow({
                 </div>
               )}
 
-              {/* 左滑回覆浮現指示圖示 */}
               {isBeingSwiped && currentOffset < -6 && (
                 <div
                   style={{
@@ -1919,7 +1945,6 @@ export default function ChatWindow({
                 </div>
               )}
 
-              {/* 可左滑位移的訊息列容器 */}
               <div
                 style={{
                   transform: `translateX(${currentOffset}px)`,
@@ -1947,7 +1972,6 @@ export default function ChatWindow({
                     isMine ? "flex-row-reverse" : "flex-row"
                   }`}
                 >
-                  {/* 對方連續訊息底部顯示迷你頭像（IG 經典對齊） */}
                   {!isMine && (
                     <div className="w-7 shrink-0">
                       {!isSameSenderAsNext && (
@@ -1960,7 +1984,6 @@ export default function ChatWindow({
                     </div>
                   )}
 
-                  {/* 可長按 / 雙擊 / 右鍵開啟 IG 選單的訊息區塊 */}
                   <div
                     onPointerDown={() => handleMessagePointerDown(msg)}
                     onPointerUp={cancelMessagePressTimer}
@@ -1981,7 +2004,6 @@ export default function ChatWindow({
                       isSameSenderAsNext
                     )}
 
-                    {/* 心情回應徽章 */}
                     {msg.reaction && (
                       <button
                         type="button"
@@ -1998,7 +2020,6 @@ export default function ChatWindow({
                     )}
                   </div>
 
-                  {/* 快捷功能按鈕 */}
                   <div className="flex shrink-0 items-center self-center opacity-50 transition sm:opacity-0 sm:group-hover:opacity-100">
                     <button
                       type="button"
@@ -2011,7 +2032,6 @@ export default function ChatWindow({
                   </div>
                 </div>
 
-                {/* 群組最後一則顯示精簡時間與已讀狀態 */}
                 {(!isSameSenderAsNext ||
                   showReadReceipt ||
                   showDeliveredReceipt ||
@@ -2081,7 +2101,6 @@ export default function ChatWindow({
         </div>
       )}
 
-      {/* 引用回覆預覽條 */}
       {replyTarget && (
         <div className="relative z-10 flex min-w-0 items-center justify-between border-t border-white/10 bg-[#121217]/90 px-3 py-2 text-xs backdrop-blur-xl sm:px-4">
           <div className="min-w-0 flex-1 border-l-2 border-indigo-400 pl-2.5">
@@ -2105,7 +2124,6 @@ export default function ChatWindow({
         </div>
       )}
 
-      {/* 多圖／多檔橫向縮圖預覽列 */}
       {pendingAttachments.length > 0 && (
         <div className="relative z-10 border-t border-white/10 bg-[#121217]/90 px-3 py-2.5 backdrop-blur-xl sm:px-4">
           <div className="mb-1.5 flex items-center justify-between">
@@ -2185,7 +2203,6 @@ export default function ChatWindow({
         onSubmit={handleSend}
         className="relative z-10 w-full min-w-0 bg-gradient-to-t from-black/70 via-black/40 to-transparent px-2 py-2.5 sm:px-3.5"
       >
-        {/* 1. 直接開啟手機相機拍照 */}
         <input
           ref={cameraInputRef}
           type="file"
@@ -2194,7 +2211,6 @@ export default function ChatWindow({
           onChange={handleFilePick}
           className="hidden"
         />
-        {/* 2. 開啟相簿多選圖片／GIF／影片 */}
         <input
           ref={mediaInputRef}
           type="file"
@@ -2203,7 +2219,6 @@ export default function ChatWindow({
           onChange={handleFilePick}
           className="hidden"
         />
-        {/* 3. 直接開啟手機 Files（檔案）並支援多選 */}
         <input
           ref={fileInputRef}
           type="file"
@@ -2214,7 +2229,6 @@ export default function ChatWindow({
         />
 
         <div className="flex w-full min-w-0 items-center gap-1 rounded-full border border-white/15 bg-[#18181f]/90 px-2 py-1.5 shadow-xl backdrop-blur-xl sm:gap-1.5">
-          {/* 左下角：直接開啟相機拍照 */}
           <button
             type="button"
             onClick={() => cameraInputRef.current?.click()}
@@ -2240,7 +2254,6 @@ export default function ChatWindow({
             className="min-w-0 flex-1 bg-transparent px-1.5 py-1 text-base text-white placeholder-zinc-400 outline-none disabled:opacity-50 sm:px-2 sm:text-sm"
           />
 
-          {/* 右下角檔案圖示左邊：相簿多選圖片按鈕 */}
           <button
             type="button"
             onClick={() => mediaInputRef.current?.click()}
@@ -2251,7 +2264,6 @@ export default function ChatWindow({
             <ImageIcon className="h-4 w-4" />
           </button>
 
-          {/* 右下角：直接開啟手機 Files（檔案）多選 */}
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
@@ -2331,7 +2343,6 @@ export default function ChatWindow({
             </div>
 
             <div className="max-h-[72dvh] space-y-4 overflow-y-auto pr-0.5">
-              {/* 從相簿上傳自訂圖片 */}
               <div>
                 <input
                   ref={wallpaperInputRef}
@@ -2359,7 +2370,6 @@ export default function ChatWindow({
                 </button>
               </div>
 
-              {/* 若使用圖片背景，提供暗度與模糊微調 */}
               {wallpaper.type === "image" && wallpaper.imageUrl && (
                 <div className="space-y-3 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5">
                   <div>
@@ -2413,7 +2423,6 @@ export default function ChatWindow({
                 </div>
               )}
 
-              {/* 內建 IG 質感漸層主題 */}
               <div>
                 <p className="mb-2 text-xs font-semibold text-zinc-300">
                   IG 質感漸層主題
@@ -2459,7 +2468,6 @@ export default function ChatWindow({
                 </div>
               </div>
 
-              {/* 重設回預設 */}
               {wallpaper.type !== "default" && (
                 <button
                   type="button"
@@ -2474,7 +2482,7 @@ export default function ChatWindow({
         </div>
       )}
 
-      {/* 全螢幕圖片燈箱預覽器（支援多圖左右切換與下載） */}
+      {/* 全螢幕圖片燈箱預覽器 */}
       {lightboxState && (
         <div
           onClick={() => setLightboxState(null)}
@@ -2560,7 +2568,6 @@ export default function ChatWindow({
             )}
           </div>
 
-          {/* 底部多圖縮圖導覽列 */}
           {lightboxState.urls.length > 1 ? (
             <div
               onClick={(e) => e.stopPropagation()}
@@ -2605,7 +2612,6 @@ export default function ChatWindow({
             onClick={(e) => e.stopPropagation()}
             className="flex w-full max-w-xs flex-col items-center"
           >
-            {/* 頂部心情拉炮表情列 */}
             <div className="mb-3 w-full rounded-3xl border border-zinc-700/70 bg-[#26262a] px-3 py-2.5 shadow-2xl">
               <p className="mb-1.5 text-center text-[11px] font-medium text-zinc-400">
                 {t.confettiHint}
@@ -2652,7 +2658,6 @@ export default function ChatWindow({
               )}
             </div>
 
-            {/* 中央聚焦的訊息泡泡預覽 */}
             <div
               className={`mb-3 flex w-full ${
                 overlayMsg.sender_id === currentUser.id
@@ -2668,7 +2673,6 @@ export default function ChatWindow({
               </div>
             </div>
 
-            {/* 底部 IG 垂直功能選單卡片 */}
             <div
               className={`w-60 overflow-hidden rounded-2xl border border-zinc-700/70 bg-[#26262a] shadow-2xl ${
                 overlayMsg.sender_id === currentUser.id
@@ -2685,7 +2689,6 @@ export default function ChatWindow({
 
               {overlaySubMenu === "main" ? (
                 <div className="divide-y divide-zinc-700/50 text-sm">
-                  {/* 1. 回覆 */}
                   <button
                     type="button"
                     onClick={() => {
@@ -2699,7 +2702,6 @@ export default function ChatWindow({
                     <span>{t.menuReply}</span>
                   </button>
 
-                  {/* 2. 轉寄 */}
                   <button
                     type="button"
                     onClick={() => {
@@ -2712,7 +2714,6 @@ export default function ChatWindow({
                     <span>{t.menuForward}</span>
                   </button>
 
-                  {/* 3. 複製 */}
                   {overlayMsg.content &&
                     overlayMsg.file_type !== "sticker/builtin" && (
                       <button
@@ -2725,7 +2726,6 @@ export default function ChatWindow({
                       </button>
                     )}
 
-                  {/* 4. 翻譯 */}
                   {overlayMsg.content &&
                     overlayMsg.file_type !== "sticker/builtin" && (
                       <button
@@ -2742,7 +2742,6 @@ export default function ChatWindow({
                       </button>
                     )}
 
-                  {/* 5. 置頂 */}
                   <button
                     type="button"
                     onClick={() => handleTogglePin(overlayMsg)}
@@ -2754,7 +2753,6 @@ export default function ChatWindow({
                     </span>
                   </button>
 
-                  {/* 6. 檢舉 */}
                   <button
                     type="button"
                     onClick={() => {
@@ -2767,7 +2765,6 @@ export default function ChatWindow({
                     <span>{t.menuReport}</span>
                   </button>
 
-                  {/* 7. 更多 > */}
                   <button
                     type="button"
                     onClick={() => setOverlaySubMenu("more")}
