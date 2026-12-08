@@ -4,18 +4,24 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Session, User } from "@supabase/supabase-js";
 import {
   ArrowLeft,
+  Bell,
   Camera,
   Check,
+  CheckCheck,
   ChevronDown,
   Download,
+  Globe,
   Loader2,
   LogOut,
   MessageCircle,
   Plus,
   Search,
+  Settings,
+  Type,
   UserCheck,
   UserPlus,
   Users,
+  Volume2,
   X,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
@@ -26,6 +32,16 @@ import {
   updateSavedAccountProfile,
   upsertSavedAccount,
 } from "@/lib/accounts";
+import {
+  AppLanguage,
+  AppSettings,
+  DEFAULT_SETTINGS,
+  FontSizeOption,
+  getAppSettings,
+  playMessageChime,
+  saveAppSettings,
+} from "@/lib/settings";
+import { UI_TEXT } from "@/lib/i18n";
 import { Friendship, Profile } from "@/types/chat";
 import ChatWindow from "@/components/ChatWindow";
 import Avatar from "@/components/Avatar";
@@ -35,9 +51,19 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
+const LANGUAGE_OPTIONS: { code: AppLanguage; label: string }[] = [
+  { code: "zh-TW", label: "繁體中文" },
+  { code: "zh-CN", label: "简体中文" },
+  { code: "en", label: "English" },
+  { code: "ja", label: "日本語" },
+];
+
 export default function Home() {
   const [currentUser, setCurrentUser] = useState<Profile | null>(null);
   const [savedAccounts, setSavedAccounts] = useState<SavedAccount[]>([]);
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+
   const [friends, setFriends] = useState<Profile[]>([]);
   const [friendships, setFriendships] = useState<Friendship[]>([]);
   const [incomingProfiles, setIncomingProfiles] = useState<
@@ -48,28 +74,23 @@ export default function Home() {
   const [installPrompt, setInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
 
-  // 多帳號切換彈窗與新增帳號模式
   const [showAccountSwitcher, setShowAccountSwitcher] = useState(false);
   const [switchingAccountId, setSwitchingAccountId] = useState<string | null>(
     null
   );
   const [isAddingAccount, setIsAddingAccount] = useState(false);
 
-  // 長按頭像偵測計時器
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressTriggeredRef = useRef(false);
 
-  // 頭像上傳狀態
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [avatarMessage, setAvatarMessage] = useState("");
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
-  // IG 搜尋加好友狀態
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<Profile[]>([]);
   const [searching, setSearching] = useState(false);
 
-  // 登入 / 註冊表單狀態
   const [isSignUp, setIsSignUp] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -77,8 +98,11 @@ export default function Home() {
   const [authError, setAuthError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
+  const t = UI_TEXT[settings.language];
+
   useEffect(() => {
     setSavedAccounts(getSavedAccounts());
+    setSettings(getAppSettings());
 
     const handler = (e: Event) => {
       e.preventDefault();
@@ -87,6 +111,25 @@ export default function Home() {
     window.addEventListener("beforeinstallprompt", handler);
     return () => window.removeEventListener("beforeinstallprompt", handler);
   }, []);
+
+  const updateSettings = async (patch: Partial<AppSettings>) => {
+    const next = { ...settings, ...patch };
+    setSettings(next);
+    saveAppSettings(next);
+
+    if (
+      patch.notificationsEnabled &&
+      typeof window !== "undefined" &&
+      "Notification" in window &&
+      Notification.permission === "default"
+    ) {
+      await Notification.requestPermission();
+    }
+
+    if (patch.soundEnabled) {
+      playMessageChime();
+    }
+  };
 
   const handleInstallClick = async () => {
     if (!installPrompt) return;
@@ -185,7 +228,6 @@ export default function Home() {
         const typedProfile = profile as Profile;
         setCurrentUser(typedProfile);
 
-        // 將目前登入帳號的 Token 與個人資料同步存入本機多帳號清單
         const activeSession =
           session || (await supabase.auth.getSession()).data.session;
         if (activeSession?.access_token && activeSession?.refresh_token) {
@@ -234,7 +276,7 @@ export default function Home() {
     return () => subscription.unsubscribe();
   }, [loadUserAndFriends]);
 
-  // 即時監聽好友狀態與好友個人頭像更新
+  // 即時監聽好友狀態、頭像更新與全域新訊息通知
   useEffect(() => {
     if (!currentUser) return;
 
@@ -273,14 +315,41 @@ export default function Home() {
           }
         }
       )
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "messages",
+        },
+        (payload) => {
+          const incoming = payload.new as {
+            sender_id: string;
+            receiver_id: string;
+            content?: string;
+          };
+          if (incoming.receiver_id !== currentUser.id) return;
+
+          if (
+            settings.notificationsEnabled &&
+            typeof window !== "undefined" &&
+            "Notification" in window &&
+            Notification.permission === "granted" &&
+            document.visibilityState !== "visible"
+          ) {
+            new Notification("Mini Message", {
+              body: incoming.content || "傳送了一則多媒體訊息",
+            });
+          }
+        }
+      )
       .subscribe();
 
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [currentUser, syncFriendData]);
+  }, [currentUser, syncFriendData, settings.notificationsEnabled]);
 
-  // IG 即時搜尋使用者名字
   useEffect(() => {
     if (!currentUser) return;
     const trimmed = searchQuery.trim();
@@ -306,7 +375,6 @@ export default function Home() {
     return () => clearTimeout(timer);
   }, [searchQuery, currentUser]);
 
-  // 長按頭像事件處理（長按 450ms 彈出選擇帳戶選單，短按更換頭像）
   const handleAvatarPointerDown = () => {
     longPressTriggeredRef.current = false;
     if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
@@ -335,7 +403,6 @@ export default function Home() {
     avatarInputRef.current?.click();
   };
 
-  // 切換至另一個已儲存的帳戶
   const handleSwitchAccount = async (target: SavedAccount) => {
     if (switchingAccountId) return;
     if (target.id === currentUser?.id) {
@@ -354,14 +421,13 @@ export default function Home() {
       });
 
       if (error || !data.session?.user) {
-        throw error || new Error("登入憑證已過期");
+        throw error || new Error("Expired");
       }
 
       await loadUserAndFriends(data.session.user, data.session);
       setShowAccountSwitcher(false);
       setIsAddingAccount(false);
     } catch {
-      // 若該帳戶憑證過期，移除舊憑證並預填 Email 讓使用者重新輸入密碼
       setSavedAccounts(removeSavedAccount(target.id));
       setShowAccountSwitcher(false);
       setEmail(target.email);
@@ -374,7 +440,6 @@ export default function Home() {
     }
   };
 
-  // 點擊「新增或登入其他帳戶」（保留原帳戶 Token 不登出）
   const handleStartAddAccount = () => {
     setShowAccountSwitcher(false);
     setEmail("");
@@ -385,14 +450,13 @@ export default function Home() {
     setIsAddingAccount(true);
   };
 
-  // 自訂個人頭像上傳
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file || !currentUser) return;
 
     if (!file.type.startsWith("image/")) {
-      setAvatarMessage("請選擇圖片檔案（JPG、PNG、GIF 或 WebP）");
+      setAvatarMessage("請選擇圖片檔案");
       setTimeout(() => setAvatarMessage(""), 3000);
       return;
     }
@@ -419,9 +483,7 @@ export default function Home() {
           upsert: true,
         });
 
-      if (uploadErr) {
-        throw new Error(uploadErr.message);
-      }
+      if (uploadErr) throw new Error(uploadErr.message);
 
       const { data: publicData } = supabase.storage
         .from("avatars")
@@ -434,9 +496,7 @@ export default function Home() {
         .update({ avatar_url: newAvatarUrl })
         .eq("id", currentUser.id);
 
-      if (updateErr) {
-        throw new Error(updateErr.message);
-      }
+      if (updateErr) throw new Error(updateErr.message);
 
       setCurrentUser((prev) =>
         prev ? { ...prev, avatar_url: newAvatarUrl } : prev
@@ -524,7 +584,6 @@ export default function Home() {
     }
   };
 
-  // 登出目前帳戶（若有其他已保存帳戶則自動切換過去）
   const handleLogout = async () => {
     setShowAccountSwitcher(false);
     if (!currentUser) {
@@ -554,12 +613,11 @@ export default function Home() {
   if (loading) {
     return (
       <div className="flex h-[100dvh] items-center justify-center bg-[#09090b]">
-        <p className="text-sm text-zinc-500">載入中...</p>
+        <p className="text-sm text-zinc-500">Loading...</p>
       </div>
     );
   }
 
-  // 深色質感登入 / 註冊畫面（支援「新增其他帳戶」時返回原帳戶）
   if (!currentUser || isAddingAccount) {
     return (
       <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-[#09090b] px-4">
@@ -574,7 +632,7 @@ export default function Home() {
               className="mb-4 inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900/90 px-3 py-1 text-xs text-zinc-300 transition hover:bg-zinc-800"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              返回「{currentUser.username}」
+              {currentUser.username}
             </button>
           )}
 
@@ -585,12 +643,10 @@ export default function Home() {
               </div>
             </div>
             <h1 className="text-2xl font-bold tracking-tight text-white">
-              {isAddingAccount ? "新增其他帳戶" : "Mini Message"}
+              Mini Message
             </h1>
             <p className="mt-1 text-xs text-zinc-400">
-              {isSignUp
-                ? "建立新個人檔案並加入多帳戶清單"
-                : "登入後可長按頭像隨時切換多個帳戶"}
+              {isSignUp ? "建立個人檔案，搜尋好友開始聊天" : "登入你的深色通訊空間"}
             </p>
           </div>
 
@@ -598,7 +654,7 @@ export default function Home() {
             {isSignUp && (
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-zinc-400">
-                  顯示名稱（好友搜尋用）
+                  顯示名稱
                 </label>
                 <input
                   type="text"
@@ -651,7 +707,7 @@ export default function Home() {
               disabled={submitting}
               className="w-full rounded-xl bg-gradient-to-r from-indigo-500 via-blue-600 to-violet-600 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-950/50 transition hover:brightness-110 disabled:opacity-50"
             >
-              {submitting ? "處理中..." : isSignUp ? "註冊並登入" : "登入"}
+              {submitting ? "..." : isSignUp ? "註冊並登入" : "登入"}
             </button>
           </form>
 
@@ -697,7 +753,6 @@ export default function Home() {
         (f.addressee_id === currentUser.id && f.requester_id === otherUserId)
     );
 
-  // 確保目前帳戶一定顯示在多帳號選單中
   const displayAccounts: SavedAccount[] = savedAccounts.some(
     (a) => a.id === currentUser.id
   )
@@ -723,10 +778,20 @@ export default function Home() {
           selectedUser ? "hidden md:flex" : "flex"
         }`}
       >
-        {/* 頂部個人資訊列（長按頭像跳出帳戶切換選單，短按更換頭像） */}
-        <div className="border-b border-zinc-800/80 px-4 py-3.5">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
+        {/* 頂部個人資訊列：頭像左邊放置「設定按鈕」 */}
+        <div className="border-b border-zinc-800/80 px-3.5 py-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2.5">
+              {/* 頭像左側的設定按鈕 */}
+              <button
+                type="button"
+                onClick={() => setShowSettingsModal(true)}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-zinc-800 bg-zinc-900/90 text-zinc-300 transition hover:border-indigo-500/50 hover:bg-zinc-800 hover:text-white"
+                title={t.settingsTitle}
+              >
+                <Settings className="h-4 w-4" />
+              </button>
+
               <input
                 ref={avatarInputRef}
                 type="file"
@@ -734,6 +799,8 @@ export default function Home() {
                 onChange={handleAvatarUpload}
                 className="hidden"
               />
+
+              {/* 個人頭像（短按換照片，長按切換帳戶） */}
               <button
                 type="button"
                 onPointerDown={handleAvatarPointerDown}
@@ -747,8 +814,7 @@ export default function Home() {
                 }}
                 onClick={handleAvatarClick}
                 disabled={uploadingAvatar}
-                className="group relative select-none rounded-full focus:outline-none"
-                title="短按更換照片 · 長按切換帳戶"
+                className="group relative shrink-0 select-none rounded-full focus:outline-none"
               >
                 <Avatar
                   username={currentUser.username}
@@ -765,29 +831,27 @@ export default function Home() {
                 </span>
               </button>
 
-              <div>
+              <div className="min-w-0">
                 <button
                   type="button"
                   onClick={() => setShowAccountSwitcher(true)}
-                  className="flex items-center gap-1 text-left text-base font-bold tracking-tight text-white transition hover:text-indigo-300"
-                  title="開啟帳戶切換選單"
+                  className="flex max-w-full items-center gap-1 text-left text-sm font-bold tracking-tight text-white transition hover:text-indigo-300"
                 >
-                  <span>{currentUser.username}</span>
-                  <ChevronDown className="h-4 w-4 text-zinc-400" />
+                  <span className="truncate">{currentUser.username}</span>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
                 </button>
-                <p className="text-[11px] text-zinc-500">
-                  長按頭像切換帳戶（已存 {displayAccounts.length} 個）
+                <p className="truncate text-[10px] text-zinc-500">
+                  {t.longPressHint}
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="flex shrink-0 items-center gap-0.5">
               {installPrompt && (
                 <button
                   type="button"
                   onClick={handleInstallClick}
                   className="rounded-full p-2 text-indigo-400 transition hover:bg-zinc-800"
-                  title="安裝到桌面"
                 >
                   <Download className="h-4 w-4" />
                 </button>
@@ -796,7 +860,6 @@ export default function Home() {
                 type="button"
                 onClick={handleLogout}
                 className="rounded-full p-2 text-zinc-400 transition hover:bg-zinc-800 hover:text-rose-400"
-                title="登出目前帳戶"
               >
                 <LogOut className="h-4 w-4" />
               </button>
@@ -818,7 +881,7 @@ export default function Home() {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜尋名字加好友..."
+              placeholder={t.searchPlaceholder}
               className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 py-2 pl-9 pr-8 text-xs text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-indigo-500"
             />
             {searchQuery && (
@@ -834,19 +897,16 @@ export default function Home() {
         </div>
 
         <div className="flex-1 overflow-y-auto">
-          {/* 搜尋結果區塊 */}
           {searchQuery.trim() ? (
             <div className="p-3">
               <p className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                搜尋結果
+                {t.searchResults}
               </p>
               {searching ? (
-                <p className="py-6 text-center text-xs text-zinc-500">
-                  搜尋中...
-                </p>
+                <p className="py-6 text-center text-xs text-zinc-500">...</p>
               ) : searchResults.length === 0 ? (
                 <p className="py-6 text-center text-xs text-zinc-500">
-                  找不到名稱包含「{searchQuery.trim()}」的使用者
+                  「{searchQuery.trim()}」— 0
                 </p>
               ) : (
                 <div className="space-y-1.5">
@@ -885,7 +945,7 @@ export default function Home() {
                             }}
                             className="rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
                           >
-                            發訊息
+                            {t.messageBtn}
                           </button>
                         ) : isIncoming && relation ? (
                           <button
@@ -893,7 +953,7 @@ export default function Home() {
                             onClick={() => handleAcceptRequest(relation.id)}
                             className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
                           >
-                            確認邀請
+                            {t.acceptBtn}
                           </button>
                         ) : isOutgoing && relation ? (
                           <button
@@ -901,7 +961,7 @@ export default function Home() {
                             onClick={() => handleRemoveFriendship(relation.id)}
                             className="rounded-lg border border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-400 hover:border-rose-500/60 hover:text-rose-300"
                           >
-                            已送出
+                            {t.sentBtn}
                           </button>
                         ) : (
                           <button
@@ -910,7 +970,7 @@ export default function Home() {
                             className="inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-indigo-500 to-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110"
                           >
                             <UserPlus className="h-3.5 w-3.5" />
-                            加好友
+                            {t.addFriendBtn}
                           </button>
                         )}
                       </div>
@@ -921,12 +981,11 @@ export default function Home() {
             </div>
           ) : (
             <>
-              {/* 收到的好友邀請區塊 */}
               {incomingRequests.length > 0 && (
                 <div className="border-b border-zinc-800/80 bg-indigo-950/15 p-3">
                   <div className="mb-2 flex items-center justify-between px-1">
                     <span className="text-[11px] font-semibold text-indigo-400">
-                      好友邀請（{incomingRequests.length}）
+                      {t.friendRequests}（{incomingRequests.length}）
                     </span>
                   </div>
                   <div className="space-y-2">
@@ -955,13 +1014,12 @@ export default function Home() {
                               className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-500"
                             >
                               <Check className="h-3 w-3" />
-                              確認
+                              {t.acceptBtn}
                             </button>
                             <button
                               type="button"
                               onClick={() => handleRemoveFriendship(req.id)}
                               className="rounded-lg bg-zinc-800 p-1 text-zinc-400 hover:text-rose-300"
-                              title="婉拒"
                             >
                               <X className="h-3.5 w-3.5" />
                             </button>
@@ -973,11 +1031,10 @@ export default function Home() {
                 </div>
               )}
 
-              {/* 已成為好友的訊息列表 */}
               <div className="p-2">
                 <div className="mb-1 flex items-center justify-between px-2 py-1.5">
                   <span className="text-xs font-semibold text-zinc-400">
-                    訊息（{friends.length} 位好友）
+                    {t.messagesHeader}（{friends.length} {t.friendsUnit}）
                   </span>
                 </div>
 
@@ -987,10 +1044,10 @@ export default function Home() {
                       <Users className="h-6 w-6" />
                     </div>
                     <p className="text-sm font-medium text-zinc-300">
-                      尚未加入任何好友
+                      {t.noFriendsTitle}
                     </p>
                     <p className="mt-1 text-xs leading-relaxed text-zinc-500">
-                      在上方搜尋框輸入對方的顯示名稱並點擊「加好友」，對方確認後即可開始聊天。
+                      {t.noFriendsDesc}
                     </p>
                   </div>
                 ) : (
@@ -1020,7 +1077,7 @@ export default function Home() {
                             <UserCheck className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
                           </div>
                           <p className="truncate text-xs text-zinc-500">
-                            點擊開啟即時對話
+                            {t.chatSubHint}
                           </p>
                         </div>
                       </button>
@@ -1046,6 +1103,8 @@ export default function Home() {
             key={`${currentUser.id}-${selectedUser.id}`}
             currentUser={currentUser}
             receiver={selectedUser}
+            friends={friends}
+            settings={settings}
             onBack={() => setSelectedUserId(null)}
           />
         ) : (
@@ -1053,13 +1112,224 @@ export default function Home() {
             <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-full border border-zinc-800 bg-zinc-900/60 text-indigo-400">
               <MessageCircle className="h-8 w-8" />
             </div>
-            <p className="text-base font-semibold text-zinc-200">你的訊息</p>
-            <p className="mt-1 text-xs text-zinc-500">
-              從左側搜尋好友或選擇聯絡人開始傳送訊息
+            <p className="text-base font-semibold text-zinc-200">
+              {t.yourMessagesTitle}
             </p>
+            <p className="mt-1 text-xs text-zinc-500">{t.yourMessagesDesc}</p>
           </div>
         )}
       </section>
+
+      {/* 應用程式設定彈窗（語言、通知開關、提示音、已讀回條、字體大小） */}
+      {showSettingsModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center sm:p-4"
+          onClick={() => setShowSettingsModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-t-3xl border border-zinc-800 bg-[#16161b] p-5 shadow-2xl sm:rounded-3xl"
+          >
+            <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-zinc-700 sm:hidden" />
+
+            <div className="mb-4 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-400">
+                  <Settings className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-white">
+                    {t.settingsTitle}
+                  </h3>
+                  <p className="text-xs text-zinc-400">{t.settingsSubtitle}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSettingsModal(false)}
+                className="rounded-full p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="max-h-[72dvh] space-y-4 overflow-y-auto pr-0.5">
+              {/* 1. 語言選擇 */}
+              <div className="rounded-2xl border border-zinc-800/80 bg-zinc-900/60 p-3.5">
+                <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold text-zinc-200">
+                  <Globe className="h-4 w-4 text-indigo-400" />
+                  <span>{t.languageLabel}</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {LANGUAGE_OPTIONS.map((opt) => {
+                    const active = settings.language === opt.code;
+                    return (
+                      <button
+                        key={opt.code}
+                        type="button"
+                        onClick={() => updateSettings({ language: opt.code })}
+                        className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                          active
+                            ? "border-indigo-500 bg-indigo-600/20 text-white"
+                            : "border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:text-zinc-200"
+                        }`}
+                      >
+                        <span>{opt.label}</span>
+                        {active && <Check className="h-3.5 w-3.5 text-indigo-400" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 2. 通知、提示音、已讀回條開關 */}
+              <div className="divide-y divide-zinc-800/80 rounded-2xl border border-zinc-800/80 bg-zinc-900/60">
+                {/* 新訊息通知 */}
+                <div className="flex items-center justify-between p-3.5">
+                  <div className="flex items-center gap-3">
+                    <Bell className="h-4 w-4 shrink-0 text-indigo-400" />
+                    <div>
+                      <p className="text-xs font-semibold text-zinc-100">
+                        {t.notificationsLabel}
+                      </p>
+                      <p className="text-[11px] text-zinc-500">
+                        {t.notificationsDesc}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSettings({
+                        notificationsEnabled: !settings.notificationsEnabled,
+                      })
+                    }
+                    className={`relative h-6 w-11 shrink-0 rounded-full transition ${
+                      settings.notificationsEnabled
+                        ? "bg-indigo-600"
+                        : "bg-zinc-700"
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition ${
+                        settings.notificationsEnabled ? "left-5" : "left-0.5"
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* 訊息提示音 */}
+                <div className="flex items-center justify-between p-3.5">
+                  <div className="flex items-center gap-3">
+                    <Volume2 className="h-4 w-4 shrink-0 text-indigo-400" />
+                    <div>
+                      <p className="text-xs font-semibold text-zinc-100">
+                        {t.soundLabel}
+                      </p>
+                      <p className="text-[11px] text-zinc-500">{t.soundDesc}</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSettings({ soundEnabled: !settings.soundEnabled })
+                    }
+                    className={`relative h-6 w-11 shrink-0 rounded-full transition ${
+                      settings.soundEnabled ? "bg-indigo-600" : "bg-zinc-700"
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition ${
+                        settings.soundEnabled ? "left-5" : "left-0.5"
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* 已讀回條 */}
+                <div className="flex items-center justify-between p-3.5">
+                  <div className="flex items-center gap-3">
+                    <CheckCheck className="h-4 w-4 shrink-0 text-indigo-400" />
+                    <div>
+                      <p className="text-xs font-semibold text-zinc-100">
+                        {t.readReceiptsLabel}
+                      </p>
+                      <p className="text-[11px] text-zinc-500">
+                        {t.readReceiptsDesc}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSettings({
+                        readReceiptsEnabled: !settings.readReceiptsEnabled,
+                      })
+                    }
+                    className={`relative h-6 w-11 shrink-0 rounded-full transition ${
+                      settings.readReceiptsEnabled
+                        ? "bg-indigo-600"
+                        : "bg-zinc-700"
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition ${
+                        settings.readReceiptsEnabled ? "left-5" : "left-0.5"
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+
+              {/* 3. 聊天文字大小 */}
+              <div className="rounded-2xl border border-zinc-800/80 bg-zinc-900/60 p-3.5">
+                <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold text-zinc-200">
+                  <Type className="h-4 w-4 text-indigo-400" />
+                  <span>{t.fontSizeLabel}</span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: "sm", label: t.fontSmall },
+                      { id: "base", label: t.fontNormal },
+                      { id: "lg", label: t.fontLarge },
+                    ] as { id: FontSizeOption; label: string }[]
+                  ).map((item) => {
+                    const active = settings.fontSize === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => updateSettings({ fontSize: item.id })}
+                        className={`rounded-xl border py-2 text-xs font-medium transition ${
+                          active
+                            ? "border-indigo-500 bg-indigo-600/20 text-white"
+                            : "border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:text-zinc-200"
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 4. 快捷切換帳戶 */}
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSettingsModal(false);
+                  setShowAccountSwitcher(true);
+                }}
+                className="flex w-full items-center justify-center gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/90 py-3 text-xs font-semibold text-indigo-300 transition hover:bg-zinc-800"
+              >
+                <Users className="h-4 w-4" />
+                <span>{t.switchAccountBtn}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* IG 風格底部「選擇帳戶切換」彈出選單 */}
       {showAccountSwitcher && (
@@ -1071,7 +1341,6 @@ export default function Home() {
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-md rounded-t-3xl border border-zinc-800 bg-[#16161b] p-5 shadow-2xl sm:rounded-3xl"
           >
-            {/* 手機版底部拉桿 */}
             <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-zinc-700 sm:hidden" />
 
             <div className="mb-4 flex items-center justify-between">
@@ -1090,7 +1359,6 @@ export default function Home() {
               </button>
             </div>
 
-            {/* 已儲存的多帳戶列表 */}
             <div className="max-h-72 space-y-1.5 overflow-y-auto">
               {displayAccounts.map((acc) => {
                 const isActive = acc.id === currentUser.id;
@@ -1140,7 +1408,6 @@ export default function Home() {
                 );
               })}
 
-              {/* 新增或登入其他帳戶按鈕 */}
               <button
                 type="button"
                 onClick={handleStartAddAccount}
@@ -1160,7 +1427,6 @@ export default function Home() {
               </button>
             </div>
 
-            {/* 底部快捷功能列 */}
             <div className="mt-4 grid grid-cols-2 gap-2 border-t border-zinc-800/80 pt-3">
               <button
                 type="button"
