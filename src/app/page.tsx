@@ -1,10 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { User } from "@supabase/supabase-js";
 import {
+  Camera,
   Check,
   Download,
+  Loader2,
   LogOut,
   MessageCircle,
   Search,
@@ -16,6 +18,7 @@ import {
 import { supabase } from "@/lib/supabase";
 import { Friendship, Profile } from "@/types/chat";
 import ChatWindow from "@/components/ChatWindow";
+import Avatar from "@/components/Avatar";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -29,10 +32,15 @@ export default function Home() {
   const [incomingProfiles, setIncomingProfiles] = useState<
     Record<string, Profile>
   >({});
-  const [selectedUser, setSelectedUser] = useState<Profile | null>(null);
+  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [installPrompt, setInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
+
+  // 頭像上傳狀態
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [avatarMessage, setAvatarMessage] = useState("");
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   // IG 搜尋加好友狀態
   const [searchQuery, setSearchQuery] = useState("");
@@ -176,7 +184,7 @@ export default function Home() {
         setCurrentUser(null);
         setFriends([]);
         setFriendships([]);
-        setSelectedUser(null);
+        setSelectedUserId(null);
         setLoading(false);
       }
     });
@@ -184,12 +192,12 @@ export default function Home() {
     return () => subscription.unsubscribe();
   }, [loadUserAndFriends]);
 
-  // 即時監聽好友邀請與接受狀態
+  // 即時監聽好友狀態與好友個人頭像更新
   useEffect(() => {
     if (!currentUser) return;
 
     const channel = supabase
-      .channel(`friendships-${currentUser.id}`)
+      .channel(`user-sync-${currentUser.id}`)
       .on(
         "postgres_changes",
         {
@@ -199,6 +207,22 @@ export default function Home() {
         },
         () => {
           syncFriendData(currentUser.id);
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "profiles",
+        },
+        (payload) => {
+          const updated = payload.new as Profile;
+          if (updated.id === currentUser.id) {
+            setCurrentUser((prev) => (prev ? { ...prev, ...updated } : prev));
+          } else {
+            syncFriendData(currentUser.id);
+          }
         }
       )
       .subscribe();
@@ -233,6 +257,73 @@ export default function Home() {
 
     return () => clearTimeout(timer);
   }, [searchQuery, currentUser]);
+
+  // 自訂個人頭像上傳
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !currentUser) return;
+
+    if (!file.type.startsWith("image/")) {
+      setAvatarMessage("請選擇圖片檔案（JPG、PNG、GIF 或 WebP）");
+      setTimeout(() => setAvatarMessage(""), 3000);
+      return;
+    }
+
+    if (file.size > 10 * 1024 * 1024) {
+      setAvatarMessage("頭像圖片大小請勿超過 10MB");
+      setTimeout(() => setAvatarMessage(""), 3000);
+      return;
+    }
+
+    setUploadingAvatar(true);
+    setAvatarMessage("");
+
+    try {
+      const ext = file.name.includes(".")
+        ? file.name.split(".").pop()?.replace(/[^a-zA-Z0-9]/g, "") || "jpg"
+        : "jpg";
+      const filePath = `${currentUser.id}/avatar-${Date.now()}.${ext}`;
+
+      const { error: uploadErr } = await supabase.storage
+        .from("avatars")
+        .upload(filePath, file, {
+          contentType: file.type,
+          upsert: true,
+        });
+
+      if (uploadErr) {
+        throw new Error(uploadErr.message);
+      }
+
+      const { data: publicData } = supabase.storage
+        .from("avatars")
+        .getPublicUrl(filePath);
+
+      const newAvatarUrl = publicData.publicUrl;
+
+      const { error: updateErr } = await supabase
+        .from("profiles")
+        .update({ avatar_url: newAvatarUrl })
+        .eq("id", currentUser.id);
+
+      if (updateErr) {
+        throw new Error(updateErr.message);
+      }
+
+      setCurrentUser((prev) =>
+        prev ? { ...prev, avatar_url: newAvatarUrl } : prev
+      );
+      setAvatarMessage("頭像已更新");
+      setTimeout(() => setAvatarMessage(""), 2500);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "頭像上傳失敗";
+      setAvatarMessage(`上傳失敗：${msg}`);
+      setTimeout(() => setAvatarMessage(""), 4000);
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
 
   const handleSendFriendRequest = async (targetId: string) => {
     if (!currentUser) return;
@@ -422,6 +513,9 @@ export default function Home() {
     (f) => f.status === "pending" && f.addressee_id === currentUser.id
   );
 
+  const selectedUser =
+    friends.find((f) => f.id === selectedUserId) || null;
+
   const getRelationWith = (otherUserId: string) =>
     friendships.find(
       (f) =>
@@ -437,42 +531,80 @@ export default function Home() {
           selectedUser ? "hidden md:flex" : "flex"
         }`}
       >
-        {/* 頂部個人資訊列 */}
-        <div className="flex items-center justify-between border-b border-zinc-800/80 px-4 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <div className="rounded-full bg-gradient-to-tr from-amber-500 via-fuchsia-500 to-indigo-500 p-[1.5px]">
-              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#111114] text-xs font-bold text-white">
-                {currentUser.username.charAt(0).toUpperCase()}
+        {/* 頂部個人資訊列（點擊頭像可上傳自訂照片） */}
+        <div className="border-b border-zinc-800/80 px-4 py-3.5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <input
+                ref={avatarInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleAvatarUpload}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => avatarInputRef.current?.click()}
+                disabled={uploadingAvatar}
+                className="group relative rounded-full focus:outline-none"
+                title="點擊更換個人頭像"
+              >
+                <Avatar
+                  username={currentUser.username}
+                  avatarUrl={currentUser.avatar_url}
+                  size="md"
+                  ring
+                />
+                <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-[#111114] bg-indigo-500 text-white shadow">
+                  {uploadingAvatar ? (
+                    <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                  ) : (
+                    <Camera className="h-2.5 w-2.5" />
+                  )}
+                </span>
+              </button>
+
+              <div>
+                <h1 className="text-base font-bold tracking-tight text-white">
+                  {currentUser.username}
+                </h1>
+                <button
+                  type="button"
+                  onClick={() => avatarInputRef.current?.click()}
+                  className="text-[11px] text-zinc-500 transition hover:text-indigo-400"
+                >
+                  點擊頭像更換照片
+                </button>
               </div>
             </div>
-            <div>
-              <h1 className="text-base font-bold tracking-tight text-white">
-                {currentUser.username}
-              </h1>
-              <p className="text-[11px] text-zinc-500">Mini Message</p>
+
+            <div className="flex items-center gap-1">
+              {installPrompt && (
+                <button
+                  type="button"
+                  onClick={handleInstallClick}
+                  className="rounded-full p-2 text-indigo-400 transition hover:bg-zinc-800"
+                  title="安裝到桌面"
+                >
+                  <Download className="h-4 w-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="rounded-full p-2 text-zinc-400 transition hover:bg-zinc-800 hover:text-rose-400"
+                title="登出"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
             </div>
           </div>
 
-          <div className="flex items-center gap-1">
-            {installPrompt && (
-              <button
-                type="button"
-                onClick={handleInstallClick}
-                className="rounded-full p-2 text-indigo-400 transition hover:bg-zinc-800"
-                title="安裝到桌面"
-              >
-                <Download className="h-4 w-4" />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="rounded-full p-2 text-zinc-400 transition hover:bg-zinc-800 hover:text-rose-400"
-              title="登出"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
-          </div>
+          {avatarMessage && (
+            <p className="mt-2 rounded-lg bg-zinc-900 px-2.5 py-1 text-[11px] text-indigo-300">
+              {avatarMessage}
+            </p>
+          )}
         </div>
 
         {/* IG 搜尋名字加好友輸入框 */}
@@ -531,9 +663,11 @@ export default function Home() {
                         className="flex items-center justify-between rounded-2xl border border-zinc-800/70 bg-zinc-900/50 px-3 py-2.5"
                       >
                         <div className="flex min-w-0 items-center gap-2.5">
-                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-800 text-xs font-bold text-zinc-200">
-                            {person.username.charAt(0).toUpperCase()}
-                          </div>
+                          <Avatar
+                            username={person.username}
+                            avatarUrl={person.avatar_url}
+                            size="sm"
+                          />
                           <p className="truncate text-sm font-medium text-zinc-100">
                             {person.username}
                           </p>
@@ -543,7 +677,7 @@ export default function Home() {
                           <button
                             type="button"
                             onClick={() => {
-                              setSelectedUser(person);
+                              setSelectedUserId(person.id);
                               setSearchQuery("");
                             }}
                             className="rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
@@ -602,9 +736,11 @@ export default function Home() {
                           className="flex items-center justify-between rounded-2xl border border-indigo-500/20 bg-zinc-900/80 px-3 py-2"
                         >
                           <div className="flex min-w-0 items-center gap-2.5">
-                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-500/20 text-xs font-bold text-indigo-300">
-                              {sender.username.charAt(0).toUpperCase()}
-                            </div>
+                            <Avatar
+                              username={sender.username}
+                              avatarUrl={sender.avatar_url}
+                              size="sm"
+                            />
                             <p className="truncate text-xs font-semibold text-zinc-100">
                               {sender.username}
                             </p>
@@ -660,18 +796,19 @@ export default function Home() {
                       <button
                         key={friend.id}
                         type="button"
-                        onClick={() => setSelectedUser(friend)}
+                        onClick={() => setSelectedUserId(friend.id)}
                         className={`flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left transition ${
                           selectedUser?.id === friend.id
                             ? "bg-zinc-800/90"
                             : "hover:bg-zinc-900/90"
                         }`}
                       >
-                        <div className="rounded-full bg-gradient-to-tr from-amber-500 via-fuchsia-500 to-indigo-500 p-[2px]">
-                          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#111114] text-sm font-bold text-white">
-                            {friend.username.charAt(0).toUpperCase()}
-                          </div>
-                        </div>
+                        <Avatar
+                          username={friend.username}
+                          avatarUrl={friend.avatar_url}
+                          size="md"
+                          ring
+                        />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
                             <p className="truncate text-sm font-semibold text-zinc-100">
@@ -705,7 +842,7 @@ export default function Home() {
           <ChatWindow
             currentUser={currentUser}
             receiver={selectedUser}
-            onBack={() => setSelectedUser(null)}
+            onBack={() => setSelectedUserId(null)}
           />
         ) : (
           <div className="text-center">
