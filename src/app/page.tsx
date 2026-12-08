@@ -13,7 +13,9 @@ import {
   Globe,
   Loader2,
   LogOut,
+  Maximize2,
   MessageCircle,
+  Minimize2,
   Plus,
   Search,
   Settings,
@@ -63,6 +65,7 @@ export default function Home() {
   const [savedAccounts, setSavedAccounts] = useState<SavedAccount[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   const [friends, setFriends] = useState<Profile[]>([]);
   const [friendships, setFriendships] = useState<Friendship[]>([]);
@@ -108,9 +111,30 @@ export default function Home() {
       e.preventDefault();
       setInstallPrompt(e as BeforeInstallPromptEvent);
     };
+    const fsHandler = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+
     window.addEventListener("beforeinstallprompt", handler);
-    return () => window.removeEventListener("beforeinstallprompt", handler);
+    document.addEventListener("fullscreenchange", fsHandler);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", handler);
+      document.removeEventListener("fullscreenchange", fsHandler);
+    };
   }, []);
+
+  const toggleFullscreen = async () => {
+    if (typeof document === "undefined") return;
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // iOS Safari 需透過「加入主畫面」進入無網址列全螢幕模式
+    }
+  };
 
   const updateSettings = async (patch: Partial<AppSettings>) => {
     const next = { ...settings, ...patch };
@@ -276,7 +300,6 @@ export default function Home() {
     return () => subscription.unsubscribe();
   }, [loadUserAndFriends]);
 
-  // 即時監聽好友狀態、頭像更新與全域新訊息通知
   useEffect(() => {
     if (!currentUser) return;
 
@@ -612,7 +635,7 @@ export default function Home() {
 
   if (loading) {
     return (
-      <div className="flex h-[100dvh] items-center justify-center bg-[#09090b]">
+      <div className="flex h-[100dvh] w-full items-center justify-center bg-[#09090b]">
         <p className="text-sm text-zinc-500">Loading...</p>
       </div>
     );
@@ -620,7 +643,7 @@ export default function Home() {
 
   if (!currentUser || isAddingAccount) {
     return (
-      <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-[#09090b] px-4">
+      <div className="flex h-[100dvh] w-full flex-col items-center justify-center bg-[#09090b] px-4">
         <div className="w-full max-w-sm rounded-3xl border border-zinc-800/90 bg-[#121216] p-7 shadow-2xl">
           {currentUser && isAddingAccount && (
             <button
@@ -658,11 +681,19 @@ export default function Home() {
                 </label>
                 <input
                   type="text"
+                <form onSubmit={handleAuth} className="space-y-4">
+            {isSignUp && (
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-zinc-400">
+                  顯示名稱
+                </label>
+                <input
+                  type="text"
                   required
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="例如：小明"
-                  className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-600 outline-none transition focus:border-indigo-500"
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2.5 text-base text-zinc-100 placeholder-zinc-600 outline-none transition focus:border-indigo-500 sm:text-sm"
                 />
               </div>
             )}
@@ -677,7 +708,7 @@ export default function Home() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
-                className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-600 outline-none transition focus:border-indigo-500"
+                className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2.5 text-base text-zinc-100 placeholder-zinc-600 outline-none transition focus:border-indigo-500 sm:text-sm"
               />
             </div>
 
@@ -692,7 +723,7 @@ export default function Home() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-600 outline-none transition focus:border-indigo-500"
+                className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2.5 text-base text-zinc-100 placeholder-zinc-600 outline-none transition focus:border-indigo-500 sm:text-sm"
               />
             </div>
 
@@ -771,10 +802,10 @@ export default function Home() {
       ];
 
   return (
-    <main className="relative mx-auto flex h-[100dvh] max-w-5xl border-x border-zinc-900 bg-[#09090b]">
+    <main className="relative flex h-[100dvh] w-full overflow-hidden bg-[#09090b] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       {/* 左側 IG 好友與搜尋面板 */}
       <aside
-        className={`flex w-full flex-col border-r border-zinc-800/80 bg-[#111114] md:w-80 ${
+        className={`flex w-full flex-col border-r border-zinc-800/80 bg-[#111114] md:w-80 lg:w-96 ${
           selectedUser ? "hidden md:flex" : "flex"
         }`}
       >
@@ -847,6 +878,19 @@ export default function Home() {
             </div>
 
             <div className="flex shrink-0 items-center gap-0.5">
+              {/* 一鍵全螢幕切換按鈕 */}
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                className="rounded-full p-2 text-zinc-400 transition hover:bg-zinc-800 hover:text-indigo-300"
+                title={isFullscreen ? "退出全螢幕" : "進入全螢幕"}
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="h-4 w-4" />
+                ) : (
+                  <Maximize2 className="h-4 w-4" />
+                )}
+              </button>
               {installPrompt && (
                 <button
                   type="button"
@@ -882,7 +926,7 @@ export default function Home() {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={t.searchPlaceholder}
-              className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 py-2 pl-9 pr-8 text-xs text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-indigo-500"
+              className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 py-2 pl-9 pr-8 text-base text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-indigo-500 sm:text-xs"
             />
             {searchQuery && (
               <button
@@ -1090,9 +1134,9 @@ export default function Home() {
         </div>
       </aside>
 
-      {/* 右側聊天視窗區 */}
+      {/* 右側全螢幕聊天視窗區 */}
       <section
-        className={`flex-1 ${
+        className={`h-full flex-1 ${
           selectedUser
             ? "block"
             : "hidden md:flex md:items-center md:justify-center"
@@ -1120,7 +1164,7 @@ export default function Home() {
         )}
       </section>
 
-      {/* 應用程式設定彈窗（語言、通知開關、提示音、已讀回條、字體大小） */}
+      {/* 應用程式設定彈窗 */}
       {showSettingsModal && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center sm:p-4"
@@ -1175,7 +1219,9 @@ export default function Home() {
                         }`}
                       >
                         <span>{opt.label}</span>
-                        {active && <Check className="h-3.5 w-3.5 text-indigo-400" />}
+                        {active && (
+                          <Check className="h-3.5 w-3.5 text-indigo-400" />
+                        )}
                       </button>
                     );
                   })}
@@ -1184,7 +1230,6 @@ export default function Home() {
 
               {/* 2. 通知、提示音、已讀回條開關 */}
               <div className="divide-y divide-zinc-800/80 rounded-2xl border border-zinc-800/80 bg-zinc-900/60">
-                {/* 新訊息通知 */}
                 <div className="flex items-center justify-between p-3.5">
                   <div className="flex items-center gap-3">
                     <Bell className="h-4 w-4 shrink-0 text-indigo-400" />
@@ -1218,7 +1263,6 @@ export default function Home() {
                   </button>
                 </div>
 
-                {/* 訊息提示音 */}
                 <div className="flex items-center justify-between p-3.5">
                   <div className="flex items-center gap-3">
                     <Volume2 className="h-4 w-4 shrink-0 text-indigo-400" />
@@ -1246,7 +1290,6 @@ export default function Home() {
                   </button>
                 </div>
 
-                {/* 已讀回條 */}
                 <div className="flex items-center justify-between p-3.5">
                   <div className="flex items-center gap-3">
                     <CheckCheck className="h-4 w-4 shrink-0 text-indigo-400" />
@@ -1453,4 +1496,4 @@ export default function Home() {
       )}
     </main>
   );
-}
+            }
