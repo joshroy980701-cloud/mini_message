@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Session, User } from "@supabase/supabase-js";
 import {
   ArrowLeft,
   Bell,
+  BellRing,
   Camera,
   Check,
   CheckCheck,
@@ -18,6 +19,7 @@ import {
   Minimize2,
   Plus,
   Search,
+  Send,
   Settings,
   Type,
   UserCheck,
@@ -41,16 +43,27 @@ import {
   FontSizeOption,
   getAppSettings,
   playMessageChime,
+  playSendChime,
   saveAppSettings,
 } from "@/lib/settings";
 import { UI_TEXT } from "@/lib/i18n";
-import { Friendship, Profile } from "@/types/chat";
+import { Friendship, Message, Profile } from "@/types/chat";
 import ChatWindow from "@/components/ChatWindow";
 import Avatar from "@/components/Avatar";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+}
+
+interface InAppNotificationBanner {
+  id: string;
+  type: "message" | "friend_request";
+  senderId: string;
+  senderName: string;
+  senderAvatar?: string | null;
+  preview: string;
+  createdAt: string;
 }
 
 const LANGUAGE_OPTIONS: { code: AppLanguage; label: string }[] = [
@@ -60,12 +73,62 @@ const LANGUAGE_OPTIONS: { code: AppLanguage; label: string }[] = [
   { code: "ja", label: "日本語" },
 ];
 
+function formatNotificationPreview(msg: Partial<Message>): string {
+  if (msg.is_unsent) return "已收回一則訊息";
+  if (msg.file_type === "sticker/builtin") {
+    return `[貼圖] ${msg.file_name || ""}`.trim();
+  }
+  if (msg.file_type === "sticker/image") {
+    return "[GIF / 貼圖]";
+  }
+  if (msg.content?.trim()) {
+    return msg.content.trim();
+  }
+  if (msg.file_type === "image/gallery") {
+    try {
+      const arr = JSON.parse(msg.file_url || "[]");
+      if (Array.isArray(arr) && arr.length > 0) {
+        return `傳送了 ${arr.length} 張相片`;
+      }
+    } catch {
+      // 忽略解析錯誤
+    }
+    return "傳送了多張相片";
+  }
+  if (msg.file_type === "image/gif") return "傳送了一張 GIF";
+  if (msg.file_type?.startsWith("image/")) return "傳送了一張相片";
+  if (msg.file_type?.startsWith("video/")) return "傳送了一段影片";
+  if (msg.file_type?.startsWith("audio/")) return "傳送了一則語音訊息";
+  if (msg.file_name) return `傳送了檔案：${msg.file_name}`;
+  return "傳送了一則新訊息";
+}
+
+function formatShortTime(isoString?: string): string {
+  if (!isoString) return "";
+  const date = new Date(isoString);
+  const now = new Date();
+  const isToday =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+
+  if (isToday) {
+    return date.toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+  return `${date.getMonth() + 1}/${date.getDate()}`;
+}
+
 export default function Home() {
   const [currentUser, setCurrentUser] = useState<Profile | null>(null);
   const [savedAccounts, setSavedAccounts] = useState<SavedAccount[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [notifPermission, setNotifPermission] =
+    useState<NotificationPermission>("default");
 
   const [friends, setFriends] = useState<Profile[]>([]);
   const [friendships, setFriendships] = useState<Friendship[]>([]);
@@ -76,6 +139,39 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
   const [installPrompt, setInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
+
+  // 未讀訊息計數與每位好友最新訊息預覽
+  const [unreadByFriend, setUnreadByFriend] = useState<Record<string, number>>(
+    {}
+  );
+  const [lastMessageByFriend, setLastMessageByFriend] = useState<
+    Record<string, Message>
+  >({});
+  const [inAppBanner, setInAppBanner] =
+    useState<InAppNotificationBanner | null>(null);
+  const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // 使用 Ref 供 Realtime 訂閱回呼讀取最新狀態，避免重複訂閱
+  const selectedUserIdRef = useRef<string | null>(null);
+  const friendsRef = useRef<Profile[]>([]);
+  const incomingProfilesRef = useRef<Record<string, Profile>>({});
+  const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
+
+  useEffect(() => {
+    selectedUserIdRef.current = selectedUserId;
+  }, [selectedUserId]);
+
+  useEffect(() => {
+    friendsRef.current = friends;
+  }, [friends]);
+
+  useEffect(() => {
+    incomingProfilesRef.current = incomingProfiles;
+  }, [incomingProfiles]);
+
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
 
   const [showAccountSwitcher, setShowAccountSwitcher] = useState(false);
   const [switchingAccountId, setSwitchingAccountId] = useState<string | null>(
@@ -103,9 +199,23 @@ export default function Home() {
 
   const t = UI_TEXT[settings.language];
 
+  const triggerInAppBanner = useCallback((banner: InAppNotificationBanner) => {
+    setInAppBanner(banner);
+    if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+    bannerTimerRef.current = setTimeout(() => {
+      setInAppBanner((prev) => (prev?.id === banner.id ? null : prev));
+    }, 4500);
+  }, []);
+
   useEffect(() => {
     setSavedAccounts(getSavedAccounts());
-    setSettings(getAppSettings());
+    const loadedSettings = getAppSettings();
+    setSettings(loadedSettings);
+    settingsRef.current = loadedSettings;
+
+    if (typeof window !== "undefined" && "Notification" in window) {
+      setNotifPermission(Notification.permission);
+    }
 
     const handler = (e: Event) => {
       e.preventDefault();
@@ -136,9 +246,20 @@ export default function Home() {
     }
   };
 
+  const requestSystemNotificationPermission = async () => {
+    if (typeof window === "undefined" || !("Notification" in window)) return;
+    try {
+      const result = await Notification.requestPermission();
+      setNotifPermission(result);
+    } catch {
+      // 忽略不支援的環境
+    }
+  };
+
   const updateSettings = async (patch: Partial<AppSettings>) => {
     const next = { ...settings, ...patch };
     setSettings(next);
+    settingsRef.current = next;
     saveAppSettings(next);
 
     if (
@@ -147,11 +268,50 @@ export default function Home() {
       "Notification" in window &&
       Notification.permission === "default"
     ) {
-      await Notification.requestPermission();
+      await requestSystemNotificationPermission();
     }
 
     if (patch.soundEnabled) {
       playMessageChime();
+    }
+
+    if (patch.sendSoundEnabled) {
+      playSendChime();
+    }
+  };
+
+  const handleSendTestNotification = async () => {
+    if (
+      typeof window !== "undefined" &&
+      "Notification" in window &&
+      Notification.permission === "default"
+    ) {
+      await requestSystemNotificationPermission();
+    }
+
+    if (settings.soundEnabled) {
+      playMessageChime();
+    }
+
+    triggerInAppBanner({
+      id: `test-${Date.now()}`,
+      type: "message",
+      senderId: currentUser?.id || "",
+      senderName: "Mini Message 通知測試",
+      senderAvatar: currentUser?.avatar_url || null,
+      preview: "這是一則新訊息通知預覽，點擊即可快速回覆！",
+      createdAt: new Date().toISOString(),
+    });
+
+    if (
+      settings.notificationsEnabled &&
+      typeof window !== "undefined" &&
+      "Notification" in window &&
+      Notification.permission === "granted"
+    ) {
+      new Notification("Mini Message", {
+        body: "系統通知功能正常運作中！",
+      });
     }
   };
 
@@ -165,11 +325,19 @@ export default function Home() {
   };
 
   const syncFriendData = useCallback(async (userId: string) => {
-    const { data: rows } = await supabase
-      .from("friendships")
-      .select("*")
-      .or(`requester_id.eq.${userId},addressee_id.eq.${userId}`)
-      .order("created_at", { ascending: false });
+    const [{ data: rows }, { data: recentMsgs }] = await Promise.all([
+      supabase
+        .from("friendships")
+        .select("*")
+        .or(`requester_id.eq.${userId},addressee_id.eq.${userId}`)
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("messages")
+        .select("*")
+        .or(`sender_id.eq.${userId},receiver_id.eq.${userId}`)
+        .order("created_at", { ascending: false })
+        .limit(400),
+    ]);
 
     const list = (rows as Friendship[]) || [];
     setFriendships(list);
@@ -189,26 +357,89 @@ export default function Home() {
     if (allIds.length === 0) {
       setFriends([]);
       setIncomingProfiles({});
-      return;
+    } else {
+      const { data: profileRows } = await supabase
+        .from("profiles")
+        .select("*")
+        .in("id", allIds);
+
+      const profileMap: Record<string, Profile> = {};
+      ((profileRows as Profile[]) || []).forEach((p) => {
+        profileMap[p.id] = p;
+      });
+
+      setFriends(
+        acceptedFriendIds
+          .map((id) => profileMap[id])
+          .filter((p): p is Profile => Boolean(p))
+      );
+      setIncomingProfiles(profileMap);
     }
 
-    const { data: profileRows } = await supabase
-      .from("profiles")
-      .select("*")
-      .in("id", allIds);
+    // 計算每位好友的未讀訊息數與最新一則訊息預覽
+    const unreadMap: Record<string, number> = {};
+    const latestMap: Record<string, Message> = {};
+    const msgList = (recentMsgs as Message[]) || [];
 
-    const profileMap: Record<string, Profile> = {};
-    ((profileRows as Profile[]) || []).forEach((p) => {
-      profileMap[p.id] = p;
-    });
+    for (const msg of msgList) {
+      if (msg.deleted_by?.includes(userId)) continue;
+      const peerId =
+        msg.sender_id === userId ? msg.receiver_id : msg.sender_id;
 
-    setFriends(
-      acceptedFriendIds
-        .map((id) => profileMap[id])
-        .filter((p): p is Profile => Boolean(p))
-    );
-    setIncomingProfiles(profileMap);
+      if (!latestMap[peerId]) {
+        latestMap[peerId] = msg;
+      }
+
+      if (
+        msg.receiver_id === userId &&
+        !msg.read_at &&
+        !msg.is_unsent &&
+        selectedUserIdRef.current !== msg.sender_id
+      ) {
+        unreadMap[msg.sender_id] = (unreadMap[msg.sender_id] || 0) + 1;
+      }
+    }
+
+    setUnreadByFriend(unreadMap);
+    setLastMessageByFriend(latestMap);
   }, []);
+
+  const handleOpenChatWithFriend = useCallback((friendId: string) => {
+    setSelectedUserId(friendId);
+    setUnreadByFriend((prev) => {
+      if (!prev[friendId]) return prev;
+      const copy = { ...prev };
+      delete copy[friendId];
+      return copy;
+    });
+  }, []);
+
+  const handleChatMessagesRead = useCallback((friendId: string) => {
+    setUnreadByFriend((prev) => {
+      if (!prev[friendId]) return prev;
+      const copy = { ...prev };
+      delete copy[friendId];
+      return copy;
+    });
+  }, []);
+
+  const handleChatMessageSent = useCallback((sentMsg: Message) => {
+    setLastMessageByFriend((prev) => ({
+      ...prev,
+      [sentMsg.receiver_id]: sentMsg,
+    }));
+  }, []);
+
+  const handleMarkAllAsRead = async () => {
+    if (!currentUser) return;
+    setUnreadByFriend({});
+    const now = new Date().toISOString();
+    await supabase
+      .from("messages")
+      .update({ read_at: now })
+      .eq("receiver_id", currentUser.id)
+      .is("read_at", null);
+  };
 
   const loadUserAndFriends = useCallback(
     async (user: User, session?: Session | null) => {
@@ -292,6 +523,8 @@ export default function Home() {
         setCurrentUser(null);
         setFriends([]);
         setFriendships([]);
+        setUnreadByFriend({});
+        setLastMessageByFriend({});
         setSelectedUserId(null);
         setLoading(false);
       }
@@ -300,6 +533,7 @@ export default function Home() {
     return () => subscription.unsubscribe();
   }, [loadUserAndFriends]);
 
+  // 全域 Realtime 監聽：新訊息未讀計數、站內通知橫幅、系統推播與好友申請通知
   useEffect(() => {
     if (!currentUser) return;
 
@@ -308,7 +542,85 @@ export default function Home() {
       .on(
         "postgres_changes",
         {
-          event: "*",
+          event: "INSERT",
+          schema: "public",
+          table: "friendships",
+        },
+        async (payload) => {
+          const row = payload.new as Friendship;
+          await syncFriendData(currentUser.id);
+
+          if (
+            row.addressee_id === currentUser.id &&
+            row.status === "pending"
+          ) {
+            let senderProfile =
+              incomingProfilesRef.current[row.requester_id] ||
+              friendsRef.current.find((f) => f.id === row.requester_id);
+
+            if (!senderProfile) {
+              const { data } = await supabase
+                .from("profiles")
+                .select("*")
+                .eq("id", row.requester_id)
+                .maybeSingle();
+              if (data) senderProfile = data as Profile;
+            }
+
+            const senderName = senderProfile?.username || "新用戶";
+            const currentSettings = settingsRef.current;
+
+            if (currentSettings.soundEnabled) {
+              playMessageChime();
+            }
+
+            if (currentSettings.inAppBannerEnabled) {
+              triggerInAppBanner({
+                id: `req-${row.id}`,
+                type: "friend_request",
+                senderId: row.requester_id,
+                senderName,
+                senderAvatar: senderProfile?.avatar_url || null,
+                preview: "向你傳送了好友邀請",
+                createdAt: row.created_at || new Date().toISOString(),
+              });
+            }
+
+            if (
+              currentSettings.notificationsEnabled &&
+              typeof window !== "undefined" &&
+              "Notification" in window &&
+              Notification.permission === "granted" &&
+              document.visibilityState !== "visible"
+            ) {
+              const n = new Notification("Mini Message · 好友邀請", {
+                body: `${senderName} 想加你為好友`,
+                icon: senderProfile?.avatar_url || undefined,
+                tag: `req-${row.id}`,
+              });
+              n.onclick = () => {
+                window.focus();
+                n.close();
+              };
+            }
+          }
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "friendships",
+        },
+        () => {
+          syncFriendData(currentUser.id);
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "DELETE",
           schema: "public",
           table: "friendships",
         },
@@ -345,24 +657,135 @@ export default function Home() {
           schema: "public",
           table: "messages",
         },
-        (payload) => {
-          const incoming = payload.new as {
-            sender_id: string;
-            receiver_id: string;
-            content?: string;
-          };
+        async (payload) => {
+          const incoming = payload.new as Message;
+          if (incoming.deleted_by?.includes(currentUser.id)) return;
+
+          // 自己發出的訊息：更新列表預覽
+          if (incoming.sender_id === currentUser.id) {
+            setLastMessageByFriend((prev) => ({
+              ...prev,
+              [incoming.receiver_id]: incoming,
+            }));
+            return;
+          }
+
           if (incoming.receiver_id !== currentUser.id) return;
 
+          // 更新該好友的最新訊息預覽
+          setLastMessageByFriend((prev) => ({
+            ...prev,
+            [incoming.sender_id]: incoming,
+          }));
+
+          const isPageVisible =
+            typeof document !== "undefined" &&
+            document.visibilityState === "visible";
+          const isActivelyChattingWithSender =
+            selectedUserIdRef.current === incoming.sender_id && isPageVisible;
+
+          if (isActivelyChattingWithSender) {
+            return;
+          }
+
+          // 累加未讀則數
+          setUnreadByFriend((prev) => ({
+            ...prev,
+            [incoming.sender_id]: (prev[incoming.sender_id] || 0) + 1,
+          }));
+
+          let senderProfile =
+            friendsRef.current.find((f) => f.id === incoming.sender_id) ||
+            incomingProfilesRef.current[incoming.sender_id];
+
+          if (!senderProfile) {
+            const { data } = await supabase
+              .from("profiles")
+              .select("*")
+              .eq("id", incoming.sender_id)
+              .maybeSingle();
+            if (data) {
+              senderProfile = data as Profile;
+              syncFriendData(currentUser.id);
+            }
+          }
+
+          const senderName = senderProfile?.username || "好友";
+          const previewText = formatNotificationPreview(incoming);
+          const currentSettings = settingsRef.current;
+
+          // 1. 播放收訊提示音
+          if (currentSettings.soundEnabled) {
+            playMessageChime();
+          }
+
+          // 2. 顯示站內頂部浮動通知橫幅（當在列表頁或正與其他人聊天時）
           if (
-            settings.notificationsEnabled &&
+            currentSettings.inAppBannerEnabled &&
+            selectedUserIdRef.current !== incoming.sender_id
+          ) {
+            triggerInAppBanner({
+              id: incoming.id,
+              type: "message",
+              senderId: incoming.sender_id,
+              senderName,
+              senderAvatar: senderProfile?.avatar_url || null,
+              preview: previewText,
+              createdAt: incoming.created_at,
+            });
+          }
+
+          // 3. 發送系統／瀏覽器通知（當視窗不在前景時）
+          if (
+            currentSettings.notificationsEnabled &&
             typeof window !== "undefined" &&
             "Notification" in window &&
             Notification.permission === "granted" &&
-            document.visibilityState !== "visible"
+            (!isPageVisible || !document.hasFocus())
           ) {
-            new Notification("Mini Message", {
-              body: incoming.content || "傳送了一則多媒體訊息",
+            const notif = new Notification(senderName, {
+              body: previewText,
+              icon: senderProfile?.avatar_url || undefined,
+              tag: `chat-${incoming.sender_id}`,
             });
+            notif.onclick = () => {
+              window.focus();
+              handleOpenChatWithFriend(incoming.sender_id);
+              notif.close();
+            };
+          }
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "messages",
+        },
+        (payload) => {
+          const updated = payload.new as Message;
+          if (
+            updated.sender_id === currentUser.id ||
+            updated.receiver_id === currentUser.id
+          ) {
+            const peerId =
+              updated.sender_id === currentUser.id
+                ? updated.receiver_id
+                : updated.sender_id;
+
+            setLastMessageByFriend((prev) =>
+              prev[peerId]?.id === updated.id
+                ? { ...prev, [peerId]: updated }
+                : prev
+            );
+
+            if (
+              updated.receiver_id === currentUser.id &&
+              (updated.read_at || updated.is_unsent)
+            ) {
+              syncFriendData(currentUser.id);
+            }
           }
         }
       )
@@ -371,7 +794,12 @@ export default function Home() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [currentUser, syncFriendData, settings.notificationsEnabled]);
+  }, [
+    currentUser,
+    syncFriendData,
+    triggerInAppBanner,
+    handleOpenChatWithFriend,
+  ]);
 
   useEffect(() => {
     if (!currentUser) return;
@@ -397,6 +825,61 @@ export default function Home() {
 
     return () => clearTimeout(timer);
   }, [searchQuery, currentUser]);
+
+  const incomingRequests = useMemo(
+    () =>
+      friendships.filter(
+        (f) => f.status === "pending" && f.addressee_id === currentUser?.id
+      ),
+    [friendships, currentUser?.id]
+  );
+
+  // 計算總未讀新訊息數量（含好友邀請）
+  const totalUnreadMessages = useMemo(
+    () =>
+      Object.values(unreadByFriend).reduce(
+        (acc, count) => acc + (count > 0 ? count : 0),
+        0
+      ),
+    [unreadByFriend]
+  );
+
+  const totalBadgeCount = totalUnreadMessages + incomingRequests.length;
+
+  // 同步更新瀏覽器分頁標題與 PWA 主畫面圖示未讀數字角標
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.title =
+        totalBadgeCount > 0
+          ? `(${totalBadgeCount}) Mini Message`
+          : "Mini Message";
+    }
+
+    if (typeof navigator !== "undefined") {
+      const navWithBadge = navigator as Navigator & {
+        setAppBadge?: (count?: number) => Promise<void>;
+        clearAppBadge?: () => Promise<void>;
+      };
+      if (totalBadgeCount > 0) {
+        navWithBadge.setAppBadge?.(totalBadgeCount).catch(() => {});
+      } else {
+        navWithBadge.clearAppBadge?.().catch(() => {});
+      }
+    }
+  }, [totalBadgeCount]);
+
+  // 依據最新訊息時間排序好友列表（有新訊息自動排最前面）
+  const sortedFriends = useMemo(() => {
+    return [...friends].sort((a, b) => {
+      const timeA = lastMessageByFriend[a.id]?.created_at
+        ? new Date(lastMessageByFriend[a.id].created_at).getTime()
+        : 0;
+      const timeB = lastMessageByFriend[b.id]?.created_at
+        ? new Date(lastMessageByFriend[b.id].created_at).getTime()
+        : 0;
+      return timeB - timeA;
+    });
+  }, [friends, lastMessageByFriend]);
 
   const handleAvatarPointerDown = () => {
     longPressTriggeredRef.current = false;
@@ -545,6 +1028,7 @@ export default function Home() {
       addressee_id: targetId,
       status: "pending",
     });
+    if (settings.sendSoundEnabled) playSendChime();
     await syncFriendData(currentUser.id);
   };
 
@@ -554,6 +1038,7 @@ export default function Home() {
       .from("friendships")
       .update({ status: "accepted" })
       .eq("id", friendshipId);
+    if (settings.sendSoundEnabled) playSendChime();
     await syncFriendData(currentUser.id);
   };
 
@@ -763,10 +1248,6 @@ export default function Home() {
     );
   }
 
-  const incomingRequests = friendships.filter(
-    (f) => f.status === "pending" && f.addressee_id === currentUser.id
-  );
-
   const selectedUser = friends.find((f) => f.id === selectedUserId) || null;
 
   const getRelationWith = (otherUserId: string) =>
@@ -795,6 +1276,54 @@ export default function Home() {
 
   return (
     <main className="relative box-border flex h-[100dvh] w-full max-w-[100vw] overflow-hidden bg-[#09090b] pt-[max(0.25rem,env(safe-area-inset-top))] pb-[max(0.25rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] sm:px-3 sm:py-2">
+      {/* 站內頂部即時浮動通知橫幅（IG / iOS Heads-up Style） */}
+      {inAppBanner && (
+        <div className="fixed left-1/2 top-4 z-50 w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2 animate-in fade-in slide-in-from-top-3 duration-200">
+          <div
+            onClick={() => {
+              const targetBanner = inAppBanner;
+              setInAppBanner(null);
+              if (targetBanner.type === "message" && targetBanner.senderId) {
+                handleOpenChatWithFriend(targetBanner.senderId);
+              } else {
+                setSelectedUserId(null);
+              }
+            }}
+            className="flex cursor-pointer items-center gap-3 rounded-2xl border border-indigo-500/40 bg-[#181820]/95 p-3 shadow-2xl shadow-black/80 backdrop-blur-xl transition hover:border-indigo-400"
+          >
+            <Avatar
+              username={inAppBanner.senderName}
+              avatarUrl={inAppBanner.senderAvatar}
+              size="md"
+              ring
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <p className="truncate text-xs font-bold text-white">
+                  {inAppBanner.senderName}
+                </p>
+                <span className="shrink-0 rounded-full bg-indigo-500/20 px-2 py-0.5 text-[10px] font-semibold text-indigo-300">
+                  {inAppBanner.type === "message" ? "新訊息" : "好友邀請"}
+                </span>
+              </div>
+              <p className="mt-0.5 truncate text-xs text-zinc-300">
+                {inAppBanner.preview}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setInAppBanner(null);
+              }}
+              className="shrink-0 rounded-full p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="flex h-full w-full min-w-0 overflow-hidden rounded-2xl border border-zinc-800/80 bg-[#0c0c0f] shadow-2xl">
         {/* 左側 IG 好友與搜尋面板 */}
         <aside
@@ -806,14 +1335,18 @@ export default function Home() {
           <div className="border-b border-zinc-800/80 px-3.5 py-3.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2.5">
-                {/* 頭像左側的設定按鈕 */}
+                {/* 頭像左側的設定按鈕（有未開啟權限時顯示小圓點提示） */}
                 <button
                   type="button"
                   onClick={() => setShowSettingsModal(true)}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-zinc-800 bg-zinc-900/90 text-zinc-300 transition hover:border-indigo-500/50 hover:bg-zinc-800 hover:text-white"
+                  className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-zinc-800 bg-zinc-900/90 text-zinc-300 transition hover:border-indigo-500/50 hover:bg-zinc-800 hover:text-white"
                   title={t.settingsTitle}
                 >
                   <Settings className="h-4 w-4" />
+                  {settings.notificationsEnabled &&
+                    notifPermission === "default" && (
+                      <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-[#111114]" />
+                    )}
                 </button>
 
                 <input
@@ -871,6 +1404,26 @@ export default function Home() {
               </div>
 
               <div className="flex shrink-0 items-center gap-0.5">
+                {/* 通知快捷開關按鈕 */}
+                <button
+                  type="button"
+                  onClick={() => setShowSettingsModal(true)}
+                  className="relative rounded-full p-2 text-zinc-400 transition hover:bg-zinc-800 hover:text-indigo-300"
+                  title="通知與音效設定"
+                >
+                  {settings.notificationsEnabled ||
+                  settings.inAppBannerEnabled ? (
+                    <Bell className="h-4 w-4 text-indigo-400" />
+                  ) : (
+                    <Bell className="h-4 w-4 text-zinc-500" />
+                  )}
+                  {totalUnreadMessages > 0 && (
+                    <span className="absolute right-1 top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white">
+                      {totalUnreadMessages > 99 ? "99+" : totalUnreadMessages}
+                    </span>
+                  )}
+                </button>
+
                 {/* 一鍵全螢幕切換按鈕 */}
                 <button
                   type="button"
@@ -884,6 +1437,7 @@ export default function Home() {
                     <Maximize2 className="h-4 w-4" />
                   )}
                 </button>
+
                 {installPrompt && (
                   <button
                     type="button"
@@ -893,6 +1447,7 @@ export default function Home() {
                     <Download className="h-4 w-4" />
                   </button>
                 )}
+
                 <button
                   type="button"
                   onClick={handleLogout}
@@ -977,7 +1532,7 @@ export default function Home() {
                             <button
                               type="button"
                               onClick={() => {
-                                setSelectedUserId(person.id);
+                                handleOpenChatWithFriend(person.id);
                                 setSearchQuery("");
                               }}
                               className="rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
@@ -1072,12 +1627,29 @@ export default function Home() {
 
                 <div className="p-2">
                   <div className="mb-1 flex items-center justify-between px-2 py-1.5">
-                    <span className="text-xs font-semibold text-zinc-400">
-                      {t.messagesHeader}（{friends.length} {t.friendsUnit}）
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-semibold text-zinc-400">
+                        {t.messagesHeader}（{friends.length} {t.friendsUnit}）
+                      </span>
+                      {totalUnreadMessages > 0 && (
+                        <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-[10px] font-bold text-white shadow-sm">
+                          {totalUnreadMessages} 則新訊息
+                        </span>
+                      )}
+                    </div>
+
+                    {totalUnreadMessages > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleMarkAllAsRead}
+                        className="text-[11px] font-medium text-indigo-400 transition hover:text-indigo-300"
+                      >
+                        全部已讀
+                      </button>
+                    )}
                   </div>
 
-                  {friends.length === 0 ? (
+                  {sortedFriends.length === 0 ? (
                     <div className="px-4 py-10 text-center">
                       <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-zinc-900 text-zinc-500">
                         <Users className="h-6 w-6" />
@@ -1091,36 +1663,90 @@ export default function Home() {
                     </div>
                   ) : (
                     <div className="space-y-1">
-                      {friends.map((friend) => (
-                        <button
-                          key={friend.id}
-                          type="button"
-                          onClick={() => setSelectedUserId(friend.id)}
-                          className={`flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left transition ${
-                            selectedUser?.id === friend.id
-                              ? "bg-zinc-800/90"
-                              : "hover:bg-zinc-900/90"
-                          }`}
-                        >
-                          <Avatar
-                            username={friend.username}
-                            avatarUrl={friend.avatar_url}
-                            size="md"
-                            ring
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <p className="truncate text-sm font-semibold text-zinc-100">
-                                {friend.username}
-                              </p>
-                              <UserCheck className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
+                      {sortedFriends.map((friend) => {
+                        const unreadCount = unreadByFriend[friend.id] || 0;
+                        const lastMsg = lastMessageByFriend[friend.id];
+                        const hasUnread = unreadCount > 0;
+
+                        const lastPreviewText = lastMsg
+                          ? `${
+                              lastMsg.sender_id === currentUser.id ? "你：" : ""
+                            }${formatNotificationPreview(lastMsg)}`
+                          : t.chatSubHint;
+
+                        return (
+                          <button
+                            key={friend.id}
+                            type="button"
+                            onClick={() => handleOpenChatWithFriend(friend.id)}
+                            className={`flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left transition ${
+                              selectedUser?.id === friend.id
+                                ? "bg-zinc-800/90"
+                                : hasUnread
+                                ? "bg-indigo-950/20 hover:bg-zinc-900/90"
+                                : "hover:bg-zinc-900/90"
+                            }`}
+                          >
+                            <div className="relative shrink-0">
+                              <Avatar
+                                username={friend.username}
+                                avatarUrl={friend.avatar_url}
+                                size="md"
+                                ring={hasUnread || selectedUser?.id === friend.id}
+                              />
+                              {hasUnread && (
+                                <span className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 border-[#111114] bg-indigo-500" />
+                              )}
                             </div>
-                            <p className="truncate text-xs text-zinc-500">
-                              {t.chatSubHint}
-                            </p>
-                          </div>
-                        </button>
-                      ))}
+
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex min-w-0 items-center gap-1.5">
+                                  <p
+                                    className={`truncate text-sm ${
+                                      hasUnread
+                                        ? "font-bold text-white"
+                                        : "font-semibold text-zinc-100"
+                                    }`}
+                                  >
+                                    {friend.username}
+                                  </p>
+                                  <UserCheck className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
+                                </div>
+                                {lastMsg?.created_at && (
+                                  <span
+                                    className={`shrink-0 text-[10px] ${
+                                      hasUnread
+                                        ? "font-semibold text-indigo-300"
+                                        : "text-zinc-500"
+                                    }`}
+                                  >
+                                    {formatShortTime(lastMsg.created_at)}
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="mt-0.5 flex items-center justify-between gap-2">
+                                <p
+                                  className={`truncate text-xs ${
+                                    hasUnread
+                                      ? "font-semibold text-zinc-200"
+                                      : "text-zinc-500"
+                                  }`}
+                                >
+                                  {lastPreviewText}
+                                </p>
+
+                                {hasUnread && (
+                                  <span className="flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-indigo-500 to-violet-600 px-1.5 text-[11px] font-bold text-white shadow-sm">
+                                    {unreadCount > 99 ? "99+" : unreadCount}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -1145,6 +1771,8 @@ export default function Home() {
               friends={friends}
               settings={settings}
               onBack={() => setSelectedUserId(null)}
+              onMessagesRead={handleChatMessagesRead}
+              onMessageSent={handleChatMessageSent}
             />
           ) : (
             <div className="text-center">
@@ -1155,6 +1783,12 @@ export default function Home() {
                 {t.yourMessagesTitle}
               </p>
               <p className="mt-1 text-xs text-zinc-500">{t.yourMessagesDesc}</p>
+              {totalUnreadMessages > 0 && (
+                <p className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-3.5 py-1 text-xs font-medium text-indigo-300">
+                  <BellRing className="h-3.5 w-3.5" />
+                  目前有 {totalUnreadMessages} 則未讀新訊息
+                </p>
+              )}
             </div>
           )}
         </section>
@@ -1224,8 +1858,9 @@ export default function Home() {
                 </div>
               </div>
 
-              {/* 2. 通知、提示音、已讀回條開關 */}
+              {/* 2. 收發通知、提示音、已讀回條開關 */}
               <div className="divide-y divide-zinc-800/80 rounded-2xl border border-zinc-800/80 bg-zinc-900/60">
+                {/* 系統背景推播通知 */}
                 <div className="flex items-center justify-between p-3.5">
                   <div className="flex items-center gap-3">
                     <Bell className="h-4 w-4 shrink-0 text-indigo-400" />
@@ -1234,7 +1869,9 @@ export default function Home() {
                         {t.notificationsLabel}
                       </p>
                       <p className="text-[11px] text-zinc-500">
-                        {t.notificationsDesc}
+                        {notifPermission === "denied"
+                          ? "瀏覽器已封鎖通知權限，請至網址列開啟"
+                          : t.notificationsDesc}
                       </p>
                     </div>
                   </div>
@@ -1259,6 +1896,41 @@ export default function Home() {
                   </button>
                 </div>
 
+                {/* 站內頂部浮動通知橫幅 */}
+                <div className="flex items-center justify-between p-3.5">
+                  <div className="flex items-center gap-3">
+                    <BellRing className="h-4 w-4 shrink-0 text-indigo-400" />
+                    <div>
+                      <p className="text-xs font-semibold text-zinc-100">
+                        站內新訊息浮動橫幅
+                      </p>
+                      <p className="text-[11px] text-zinc-500">
+                        收到新訊息時在畫面頂部彈出快速預覽卡片
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSettings({
+                        inAppBannerEnabled: !settings.inAppBannerEnabled,
+                      })
+                    }
+                    className={`relative h-6 w-11 shrink-0 rounded-full transition ${
+                      settings.inAppBannerEnabled
+                        ? "bg-indigo-600"
+                        : "bg-zinc-700"
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition ${
+                        settings.inAppBannerEnabled ? "left-5" : "left-0.5"
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* 收訊提示音效 */}
                 <div className="flex items-center justify-between p-3.5">
                   <div className="flex items-center gap-3">
                     <Volume2 className="h-4 w-4 shrink-0 text-indigo-400" />
@@ -1286,6 +1958,41 @@ export default function Home() {
                   </button>
                 </div>
 
+                {/* 發訊傳送音效 */}
+                <div className="flex items-center justify-between p-3.5">
+                  <div className="flex items-center gap-3">
+                    <Send className="h-4 w-4 shrink-0 text-indigo-400" />
+                    <div>
+                      <p className="text-xs font-semibold text-zinc-100">
+                        發送訊息提示音
+                      </p>
+                      <p className="text-[11px] text-zinc-500">
+                        成功送出訊息或媒體時播放輕快提示音
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSettings({
+                        sendSoundEnabled: !settings.sendSoundEnabled,
+                      })
+                    }
+                    className={`relative h-6 w-11 shrink-0 rounded-full transition ${
+                      settings.sendSoundEnabled
+                        ? "bg-indigo-600"
+                        : "bg-zinc-700"
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition ${
+                        settings.sendSoundEnabled ? "left-5" : "left-0.5"
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* 已讀回條 */}
                 <div className="flex items-center justify-between p-3.5">
                   <div className="flex items-center gap-3">
                     <CheckCheck className="h-4 w-4 shrink-0 text-indigo-400" />
@@ -1316,6 +2023,18 @@ export default function Home() {
                         settings.readReceiptsEnabled ? "left-5" : "left-0.5"
                       }`}
                     />
+                  </button>
+                </div>
+
+                {/* 測試通知按鈕 */}
+                <div className="p-3">
+                  <button
+                    type="button"
+                    onClick={handleSendTestNotification}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-indigo-500/30 bg-indigo-500/15 py-2 text-xs font-semibold text-indigo-300 transition hover:bg-indigo-500/25"
+                  >
+                    <BellRing className="h-3.5 w-3.5" />
+                    <span>發送測試通知（橫幅 + 音效 + 系統通知）</span>
                   </button>
                 </div>
               </div>
