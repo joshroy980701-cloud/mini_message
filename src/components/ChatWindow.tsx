@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertOctagon,
   ArrowLeft,
+  Camera,
+  Check,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -11,15 +13,18 @@ import {
   Download,
   FileText,
   Image as ImageIcon,
+  ImagePlus,
   Languages,
   Loader2,
   MoreHorizontal,
+  Palette,
   Paperclip,
   Pin,
   Plus,
   RotateCcw,
   Send,
   Smile,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -44,16 +49,174 @@ interface ChatWindowProps {
   onBack: () => void;
 }
 
+interface PendingAttachment {
+  id: string;
+  file: File;
+  previewUrl: string | null;
+  isImage: boolean;
+}
+
+interface ChatWallpaperConfig {
+  type: "default" | "preset" | "image";
+  presetId: string;
+  imageUrl?: string;
+  dimOpacity: number;
+  blur: boolean;
+}
+
+interface WallpaperPreset {
+  id: string;
+  name: string;
+  background: string;
+  swatch: string;
+  outgoingBubble: string;
+}
+
+const WALLPAPER_PRESETS: WallpaperPreset[] = [
+  {
+    id: "default",
+    name: "經典深曜黑",
+    background: "#09090b",
+    swatch: "bg-[#09090b]",
+    outgoingBubble:
+      "from-indigo-500 via-violet-600 to-purple-600 shadow-indigo-950/40",
+  },
+  {
+    id: "ig-violet",
+    name: "IG 紫羅蘭夜幕",
+    background:
+      "radial-gradient(circle at 18% 18%, #3b1c71 0%, #18102c 48%, #09090b 100%)",
+    swatch: "bg-gradient-to-br from-purple-700 via-indigo-950 to-zinc-950",
+    outgoingBubble:
+      "from-fuchsia-500 via-purple-600 to-indigo-600 shadow-purple-950/40",
+  },
+  {
+    id: "aurora",
+    name: "極光翡翠",
+    background:
+      "radial-gradient(circle at 82% 16%, #0f4d45 0%, #0c2229 50%, #09090b 100%)",
+    swatch: "bg-gradient-to-br from-emerald-700 via-teal-950 to-zinc-950",
+    outgoingBubble:
+      "from-emerald-500 via-teal-600 to-cyan-600 shadow-teal-950/40",
+  },
+  {
+    id: "rose-dusk",
+    name: "星雲薔薇",
+    background:
+      "radial-gradient(circle at 22% 80%, #611a3b 0%, #241020 50%, #09090b 100%)",
+    swatch: "bg-gradient-to-br from-rose-700 via-pink-950 to-zinc-950",
+    outgoingBubble:
+      "from-rose-500 via-pink-600 to-purple-600 shadow-rose-950/40",
+  },
+  {
+    id: "deep-ocean",
+    name: "深海靛藍",
+    background:
+      "radial-gradient(circle at 75% 24%, #163b6e 0%, #0d1a32 52%, #09090b 100%)",
+    swatch: "bg-gradient-to-br from-sky-700 via-blue-950 to-zinc-950",
+    outgoingBubble:
+      "from-sky-500 via-blue-600 to-indigo-600 shadow-blue-950/40",
+  },
+  {
+    id: "amber-night",
+    name: "暖暮流金",
+    background:
+      "radial-gradient(circle at 28% 20%, #5c3413 0%, #22150d 52%, #09090b 100%)",
+    swatch: "bg-gradient-to-br from-amber-700 via-orange-950 to-zinc-950",
+    outgoingBubble:
+      "from-amber-500 via-orange-600 to-rose-600 shadow-orange-950/40",
+  },
+];
+
+const DEFAULT_WALLPAPER: ChatWallpaperConfig = {
+  type: "default",
+  presetId: "default",
+  dimOpacity: 0.42,
+  blur: false,
+};
+
 const PRIMARY_REACTIONS = ["❤️", "😂", "😮", "😢", "😡", "👍"];
 const EXTRA_REACTIONS = ["🔥", "🎉", "🥰", "🙏", "👏", "💯"];
 const SWIPE_TRIGGER_THRESHOLD = -52;
 const SWIPE_MAX_OFFSET = -76;
+const MAX_BATCH_IMAGES = 9;
+const GROUP_TIME_GAP_MS = 5 * 60 * 1000;
+const DIVIDER_TIME_GAP_MS = 15 * 60 * 1000;
 
 function formatFileSize(bytes?: number | null) {
   if (!bytes) return "";
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function parseGalleryUrls(fileUrl?: string | null): string[] {
+  if (!fileUrl) return [];
+  try {
+    const parsed = JSON.parse(fileUrl);
+    if (Array.isArray(parsed)) {
+      return parsed.filter((u): u is string => typeof u === "string");
+    }
+  } catch {
+    // 非 JSON 陣列時退回單一網址
+  }
+  return [fileUrl];
+}
+
+function formatSessionDivider(isoString: string) {
+  const date = new Date(isoString);
+  const now = new Date();
+  const isToday =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+
+  const timePart = date.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
+  if (isToday) {
+    return timePart;
+  }
+
+  return `${date.getMonth() + 1}月${date.getDate()}日 ${timePart}`;
+}
+
+async function compressWallpaperFallback(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 1280;
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          if (width > height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          reject(new Error("Canvas unavailable"));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL("image/jpeg", 0.78));
+      };
+      img.onerror = () => reject(new Error("Image load error"));
+      img.src = reader.result as string;
+    };
+    reader.onerror = () => reject(new Error("File read error"));
+    reader.readAsDataURL(file);
+  });
 }
 
 export default function ChatWindow({
@@ -67,11 +230,27 @@ export default function ChatWindow({
 
   const [messages, setMessages] = useState<Message[]>([]);
   const [text, setText] = useState("");
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [pendingAttachments, setPendingAttachments] = useState<
+    PendingAttachment[]
+  >([]);
   const [sending, setSending] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const [showStickerPicker, setShowStickerPicker] = useState(false);
+
+  // 聊天室專屬自訂背景狀態
+  const [wallpaper, setWallpaper] =
+    useState<ChatWallpaperConfig>(DEFAULT_WALLPAPER);
+  const [showWallpaperModal, setShowWallpaperModal] = useState(false);
+  const [uploadingWallpaper, setUploadingWallpaper] = useState(false);
+
+  // 圖片全螢幕燈箱狀態
+  const [lightboxState, setLightboxState] = useState<{
+    urls: string[];
+    index: number;
+  } | null>(null);
+
+  // 雙擊愛心動畫狀態
+  const [heartBurstMsgId, setHeartBurstMsgId] = useState<string | null>(null);
 
   // 左滑回覆手勢狀態
   const [swipingMsgId, setSwipingMsgId] = useState<string | null>(null);
@@ -107,6 +286,7 @@ export default function ChatWindow({
   const textInputRef = useRef<HTMLInputElement | null>(null);
   const mediaInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const wallpaperInputRef = useRef<HTMLInputElement | null>(null);
   const msgPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const typingChannelRef = useRef<RealtimeChannel | null>(null);
@@ -118,6 +298,7 @@ export default function ChatWindow({
 
   const roomId = [currentUser.id, receiver.id].sort().join("-");
   const pinStorageKey = `mini_message_pinned_${roomId}`;
+  const wallpaperStorageKey = `mini_message_wallpaper_${roomId}`;
 
   const showToast = (msg: string) => {
     setToastText(msg);
@@ -134,6 +315,7 @@ export default function ChatWindow({
     }, 40);
   };
 
+  // 讀取此聊天室的置頂與背景設定
   useEffect(() => {
     try {
       const savedPin = window.localStorage.getItem(pinStorageKey);
@@ -141,7 +323,126 @@ export default function ChatWindow({
     } catch {
       setPinnedMsgId(null);
     }
-  }, [pinStorageKey]);
+
+    try {
+      const rawBg = window.localStorage.getItem(wallpaperStorageKey);
+      if (rawBg) {
+        const parsed = JSON.parse(rawBg) as Partial<ChatWallpaperConfig>;
+        setWallpaper({
+          type: parsed.type || "default",
+          presetId: parsed.presetId || "default",
+          imageUrl: parsed.imageUrl,
+          dimOpacity:
+            typeof parsed.dimOpacity === "number" ? parsed.dimOpacity : 0.42,
+          blur: Boolean(parsed.blur),
+        });
+      } else {
+        setWallpaper(DEFAULT_WALLPAPER);
+      }
+    } catch {
+      setWallpaper(DEFAULT_WALLPAPER);
+    }
+  }, [pinStorageKey, wallpaperStorageKey]);
+
+  const saveWallpaperConfig = (next: ChatWallpaperConfig) => {
+    setWallpaper(next);
+    try {
+      window.localStorage.setItem(wallpaperStorageKey, JSON.stringify(next));
+    } catch {
+      showToast("背景儲存空間已滿，請改用較小圖片");
+    }
+  };
+
+  const handleWallpaperFilePick = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    if (!file.type.startsWith("image/")) {
+      showToast("請選擇圖片檔案作為背景");
+      return;
+    }
+
+    if (file.size > 20 * 1024 * 1024) {
+      showToast("背景圖片大小請勿超過 20MB");
+      return;
+    }
+
+    setUploadingWallpaper(true);
+    try {
+      const ext = file.name.includes(".")
+        ? file.name.split(".").pop()?.replace(/[^a-zA-Z0-9]/g, "") || "jpg"
+        : "jpg";
+      const storagePath = `${currentUser.id}/wallpapers/${roomId}-${Date.now()}.${ext}`;
+
+      const { error: uploadErr } = await supabase.storage
+        .from("chat-attachments")
+        .upload(storagePath, file, {
+          contentType: file.type,
+          upsert: true,
+        });
+
+      if (!uploadErr) {
+        const { data: publicData } = supabase.storage
+          .from("chat-attachments")
+          .getPublicUrl(storagePath);
+
+        saveWallpaperConfig({
+          type: "image",
+          presetId: "custom",
+          imageUrl: publicData.publicUrl,
+          dimOpacity: wallpaper.dimOpacity,
+          blur: wallpaper.blur,
+        });
+        showToast("已套用此聊天室自訂背景");
+        return;
+      }
+
+      const fallbackDataUrl = await compressWallpaperFallback(file);
+      saveWallpaperConfig({
+        type: "image",
+        presetId: "custom",
+        imageUrl: fallbackDataUrl,
+        dimOpacity: wallpaper.dimOpacity,
+        blur: wallpaper.blur,
+      });
+      showToast("已套用此聊天室自訂背景");
+    } catch {
+      showToast("背景圖片讀取失敗，請重試");
+    } finally {
+      setUploadingWallpaper(false);
+    }
+  };
+
+  // 燈箱鍵盤左右切換
+  useEffect(() => {
+    if (!lightboxState) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setLightboxState(null);
+      } else if (e.key === "ArrowRight") {
+        setLightboxState((prev) =>
+          prev
+            ? { ...prev, index: (prev.index + 1) % prev.urls.length }
+            : null
+        );
+      } else if (e.key === "ArrowLeft") {
+        setLightboxState((prev) =>
+          prev
+            ? {
+                ...prev,
+                index:
+                  (prev.index - 1 + prev.urls.length) % prev.urls.length,
+              }
+            : null
+        );
+      }
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [lightboxState]);
 
   const markIncomingAsRead = useCallback(async () => {
     if (!settings.readReceiptsEnabled) return;
@@ -306,7 +607,12 @@ export default function ChatWindow({
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length, isPeerTyping, showStickerPicker]);
+  }, [
+    messages.length,
+    isPeerTyping,
+    showStickerPicker,
+    pendingAttachments.length,
+  ]);
 
   const sendTypingSignal = (typing: boolean) => {
     const channel = typingChannelRef.current;
@@ -341,32 +647,67 @@ export default function ChatWindow({
     }, 2500);
   };
 
-  const handleFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const addFilesToQueue = (incomingFiles: File[]) => {
     setUploadError("");
-    const file = e.target.files?.[0];
-    if (!file) return;
+    if (incomingFiles.length === 0) return;
 
-    if (file.size > 50 * 1024 * 1024) {
-      setUploadError("檔案大小超過 50MB 上限");
-      e.target.value = "";
-      return;
+    const validFiles: File[] = [];
+    for (const file of incomingFiles) {
+      if (file.size > 50 * 1024 * 1024) {
+        setUploadError(`「${file.name}」超過 50MB 上限，已略過`);
+        continue;
+      }
+      validFiles.push(file);
     }
 
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    if (validFiles.length === 0) return;
 
-    setSelectedFile(file);
-    if (file.type.startsWith("image/") || file.type.startsWith("video/")) {
-      setPreviewUrl(URL.createObjectURL(file));
-    } else {
-      setPreviewUrl(null);
-    }
+    setPendingAttachments((prev) => {
+      const remainingSlots = Math.max(0, MAX_BATCH_IMAGES - prev.length);
+      if (remainingSlots === 0) {
+        setUploadError(`單次最多可附加 ${MAX_BATCH_IMAGES} 個檔案`);
+        return prev;
+      }
+      if (validFiles.length > remainingSlots) {
+        setUploadError(`單次最多 ${MAX_BATCH_IMAGES} 個檔案，已選取前 ${remainingSlots} 個`);
+      }
+      const accepted = validFiles.slice(0, remainingSlots).map((file) => {
+        const isImage = file.type.startsWith("image/");
+        const isVideo = file.type.startsWith("video/");
+        return {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          file,
+          previewUrl: isImage || isVideo ? URL.createObjectURL(file) : null,
+          isImage,
+        };
+      });
+      return [...prev, ...accepted];
+    });
+  };
+
+  const handleFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    addFilesToQueue(files);
     e.target.value = "";
   };
 
-  const clearSelectedFile = () => {
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    setSelectedFile(null);
-    setPreviewUrl(null);
+  const removePendingAttachment = (id: string) => {
+    setPendingAttachments((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (target?.previewUrl) {
+        URL.revokeObjectURL(target.previewUrl);
+      }
+      return prev.filter((item) => item.id !== id);
+    });
+  };
+
+  const clearAllPendingAttachments = () => {
+    setPendingAttachments((prev) => {
+      prev.forEach((item) => {
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      });
+      return [];
+    });
     setUploadError("");
   };
 
@@ -379,6 +720,10 @@ export default function ChatWindow({
       return "[GIF / Sticker]";
     }
     if (msg.content?.trim()) return msg.content.trim();
+    if (msg.file_type === "image/gallery") {
+      const count = parseGalleryUrls(msg.file_url).length;
+      return `[${count || ""} 張相片]`;
+    }
     if (msg.file_type === "image/gif") return "[GIF]";
     if (msg.file_type?.startsWith("image/")) return "[Photo]";
     if (msg.file_type?.startsWith("video/")) return "[Video]";
@@ -395,7 +740,45 @@ export default function ChatWindow({
     }：${getReplySummary(replyTarget)}`;
   };
 
-  const uploadAndSendFile = async (
+  const uploadSingleStorageFile = async (file: File) => {
+    const ext = file.name.includes(".")
+      ? file.name.split(".").pop()?.replace(/[^a-zA-Z0-9]/g, "") || "bin"
+      : file.type === "image/gif"
+      ? "gif"
+      : file.type === "image/webp"
+      ? "webp"
+      : file.type.startsWith("image/")
+      ? "jpg"
+      : "bin";
+
+    const storagePath = `${currentUser.id}/${Date.now()}-${Math.random()
+      .toString(36)
+      .slice(2, 8)}.${ext}`;
+
+    const { error: uploadErr } = await supabase.storage
+      .from("chat-attachments")
+      .upload(storagePath, file, {
+        contentType: file.type || "application/octet-stream",
+        upsert: false,
+      });
+
+    if (uploadErr) {
+      throw new Error(uploadErr.message);
+    }
+
+    const { data: publicData } = supabase.storage
+      .from("chat-attachments")
+      .getPublicUrl(storagePath);
+
+    return {
+      publicUrl: publicData.publicUrl,
+      name: file.name || `attachment.${ext}`,
+      type: file.type || "application/octet-stream",
+      size: file.size,
+    };
+  };
+
+  const uploadAndSendSingleFile = async (
     file: File,
     captionText: string,
     asKeyboardSticker = false
@@ -410,36 +793,8 @@ export default function ChatWindow({
     setUploadError("");
 
     try {
-      const ext = file.name.includes(".")
-        ? file.name.split(".").pop()?.replace(/[^a-zA-Z0-9]/g, "") || "gif"
-        : file.type === "image/gif"
-        ? "gif"
-        : file.type === "image/webp"
-        ? "webp"
-        : "png";
-
-      const storagePath = `${currentUser.id}/${Date.now()}-${Math.random()
-        .toString(36)
-        .slice(2, 8)}.${ext}`;
-
-      const { error: uploadErr } = await supabase.storage
-        .from("chat-attachments")
-        .upload(storagePath, file, {
-          contentType: file.type || "application/octet-stream",
-          upsert: false,
-        });
-
-      if (uploadErr) {
-        throw new Error(uploadErr.message);
-      }
-
-      const { data: publicData } = supabase.storage
-        .from("chat-attachments")
-        .getPublicUrl(storagePath);
-
-      const finalFileType = asKeyboardSticker
-        ? "sticker/image"
-        : file.type || "application/octet-stream";
+      const uploaded = await uploadSingleStorageFile(file);
+      const finalFileType = asKeyboardSticker ? "sticker/image" : uploaded.type;
 
       const { data: inserted, error: insertErr } = await supabase
         .from("messages")
@@ -447,10 +802,10 @@ export default function ChatWindow({
           sender_id: currentUser.id,
           receiver_id: receiver.id,
           content: captionText.trim() || "",
-          file_url: publicData.publicUrl,
-          file_name: file.name || `sticker.${ext}`,
+          file_url: uploaded.publicUrl,
+          file_name: uploaded.name,
           file_type: finalFileType,
-          file_size: file.size,
+          file_size: uploaded.size,
           reply_to_id: replyTarget?.id || null,
           reply_preview: buildReplyPreview(),
         })
@@ -491,6 +846,14 @@ export default function ChatWindow({
     if (files.length === 0) return;
 
     e.preventDefault();
+    setShowStickerPicker(false);
+
+    // 若一次貼上多張圖片，或目前已有待傳圖片，直接加入多圖預覽列
+    if (files.length > 1 || pendingAttachments.length > 0) {
+      addFilesToQueue(files);
+      return;
+    }
+
     const pastedFile = files[0];
     const isStickerOrGif =
       pastedFile.type === "image/gif" ||
@@ -499,8 +862,7 @@ export default function ChatWindow({
 
     const currentCaption = text;
     setText("");
-    setShowStickerPicker(false);
-    await uploadAndSendFile(pastedFile, currentCaption, isStickerOrGif);
+    await uploadAndSendSingleFile(pastedFile, currentCaption, isStickerOrGif);
   };
 
   const handleSendBuiltinSticker = async (sticker: BuiltinSticker) => {
@@ -583,19 +945,132 @@ export default function ChatWindow({
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     if (sending) return;
-    if (!text.trim() && !selectedFile) return;
+    if (!text.trim() && pendingAttachments.length === 0) return;
 
     if (stopTypingTimerRef.current) clearTimeout(stopTypingTimerRef.current);
     lastTypingSentRef.current = 0;
     sendTypingSignal(false);
     setShowStickerPicker(false);
 
-    if (selectedFile) {
-      const fileToSend = selectedFile;
-      const caption = text;
+    if (pendingAttachments.length > 0) {
+      const itemsToSend = [...pendingAttachments];
+      const caption = text.trim();
+      const currentReplyId = replyTarget?.id || null;
+      const currentReplyPreview = buildReplyPreview();
+
       setText("");
-      clearSelectedFile();
-      await uploadAndSendFile(fileToSend, caption, false);
+      clearAllPendingAttachments();
+      setSending(true);
+      setUploadError("");
+
+      try {
+        const uploadedList = await Promise.all(
+          itemsToSend.map((item) => uploadSingleStorageFile(item.file))
+        );
+
+        const imageUploads = uploadedList.filter((u) =>
+          u.type.startsWith("image/")
+        );
+        const otherUploads = uploadedList.filter(
+          (u) => !u.type.startsWith("image/")
+        );
+
+        let usedCaptionAndReply = false;
+
+        // 1. 處理圖片：2 張以上合併為 IG 拼貼多圖訊息；1 張則維持標準單圖訊息
+        if (imageUploads.length >= 2) {
+          const totalSize = imageUploads.reduce((acc, cur) => acc + cur.size, 0);
+          const { data: inserted, error: insertErr } = await supabase
+            .from("messages")
+            .insert({
+              sender_id: currentUser.id,
+              receiver_id: receiver.id,
+              content: caption,
+              file_url: JSON.stringify(imageUploads.map((i) => i.publicUrl)),
+              file_name: `${imageUploads.length} 張相片`,
+              file_type: "image/gallery",
+              file_size: totalSize,
+              reply_to_id: currentReplyId,
+              reply_preview: currentReplyPreview,
+            })
+            .select()
+            .single();
+
+          if (insertErr) throw new Error(insertErr.message);
+          if (inserted) {
+            setMessages((prev) =>
+              prev.some((m) => m.id === inserted.id)
+                ? prev
+                : [...prev, inserted as Message]
+            );
+          }
+          usedCaptionAndReply = true;
+        } else if (imageUploads.length === 1) {
+          const singleImg = imageUploads[0];
+          const { data: inserted, error: insertErr } = await supabase
+            .from("messages")
+            .insert({
+              sender_id: currentUser.id,
+              receiver_id: receiver.id,
+              content: caption,
+              file_url: singleImg.publicUrl,
+              file_name: singleImg.name,
+              file_type: singleImg.type,
+              file_size: singleImg.size,
+              reply_to_id: currentReplyId,
+              reply_preview: currentReplyPreview,
+            })
+            .select()
+            .single();
+
+          if (insertErr) throw new Error(insertErr.message);
+          if (inserted) {
+            setMessages((prev) =>
+              prev.some((m) => m.id === inserted.id)
+                ? prev
+                : [...prev, inserted as Message]
+            );
+          }
+          usedCaptionAndReply = true;
+        }
+
+        // 2. 處理影片或其他檔案
+        for (const other of otherUploads) {
+          const { data: inserted, error: insertErr } = await supabase
+            .from("messages")
+            .insert({
+              sender_id: currentUser.id,
+              receiver_id: receiver.id,
+              content: !usedCaptionAndReply ? caption : "",
+              file_url: other.publicUrl,
+              file_name: other.name,
+              file_type: other.type,
+              file_size: other.size,
+              reply_to_id: !usedCaptionAndReply ? currentReplyId : null,
+              reply_preview: !usedCaptionAndReply ? currentReplyPreview : null,
+            })
+            .select()
+            .single();
+
+          if (insertErr) throw new Error(insertErr.message);
+          if (inserted) {
+            setMessages((prev) =>
+              prev.some((m) => m.id === inserted.id)
+                ? prev
+                : [...prev, inserted as Message]
+            );
+          }
+          usedCaptionAndReply = true;
+        }
+
+        setReplyTarget(null);
+      } catch (err: unknown) {
+        setUploadError(
+          err instanceof Error ? err.message : "傳送檔案時發生錯誤，請稍後再試"
+        );
+      } finally {
+        setSending(false);
+      }
       return;
     }
 
@@ -763,6 +1238,15 @@ export default function ChatWindow({
       .eq("id", msg.id);
   };
 
+  const handleDoubleTapHeart = (msg: Message) => {
+    if (msg.is_unsent) return;
+    setHeartBurstMsgId(msg.id);
+    setTimeout(() => {
+      setHeartBurstMsgId((prev) => (prev === msg.id ? null : prev));
+    }, 650);
+    triggerReactionWithConfetti(msg, "❤️");
+  };
+
   const handleUnsend = async (msg: Message) => {
     closeOverlay();
     if (msg.sender_id !== currentUser.id) return;
@@ -912,6 +1396,10 @@ export default function ChatWindow({
     }
   };
 
+  const activePreset =
+    WALLPAPER_PRESETS.find((p) => p.id === wallpaper.presetId) ||
+    WALLPAPER_PRESETS[0];
+
   const visibleMessages = messages.filter(
     (m) => !m.deleted_by?.includes(currentUser.id)
   );
@@ -932,15 +1420,43 @@ export default function ChatWindow({
 
   const fontSizeClass =
     settings.fontSize === "sm"
-      ? "text-xs"
+      ? "text-[13px]"
       : settings.fontSize === "lg"
-      ? "text-base"
-      : "text-sm";
+      ? "text-[16px]"
+      : "text-[14.5px]";
 
-  const renderMessageContentBody = (msg: Message, isMine: boolean) => {
+  // 依據連續訊息群組動態產生 IG 氣泡圓角
+  const getIgBubbleRadius = (
+    isMine: boolean,
+    samePrev: boolean,
+    sameNext: boolean
+  ) => {
+    if (isMine) {
+      if (!samePrev && !sameNext) return "rounded-[22px] rounded-br-[6px]";
+      if (!samePrev && sameNext) return "rounded-[22px] rounded-br-[6px]";
+      if (samePrev && sameNext)
+        return "rounded-[22px] rounded-tr-[6px] rounded-br-[6px]";
+      return "rounded-[22px] rounded-tr-[6px] rounded-br-[18px]";
+    } else {
+      if (!samePrev && !sameNext) return "rounded-[22px] rounded-bl-[6px]";
+      if (!samePrev && sameNext) return "rounded-[22px] rounded-bl-[6px]";
+      if (samePrev && sameNext)
+        return "rounded-[22px] rounded-tl-[6px] rounded-bl-[6px]";
+      return "rounded-[22px] rounded-tl-[6px] rounded-bl-[18px]";
+    }
+  };
+
+  const renderMessageContentBody = (
+    msg: Message,
+    isMine: boolean,
+    samePrev = false,
+    sameNext = false
+  ) => {
     const isBuiltinSticker = msg.file_type === "sticker/builtin";
     const isImageSticker = msg.file_type === "sticker/image";
-    const isImage = !isImageSticker && msg.file_type?.startsWith("image/");
+    const isGallery = msg.file_type === "image/gallery";
+    const isImage =
+      !isImageSticker && !isGallery && msg.file_type?.startsWith("image/");
     const isVideo = msg.file_type?.startsWith("video/");
     const isAudio = msg.file_type?.startsWith("audio/");
 
@@ -961,28 +1477,86 @@ export default function ChatWindow({
       );
     }
 
+    const galleryUrls = isGallery ? parseGalleryUrls(msg.file_url) : [];
+    const hasOnlyMedia =
+      (isGallery || isImage || isVideo) &&
+      !msg.content &&
+      !translations[msg.id] &&
+      translatingId !== msg.id;
+
+    const bubbleRadiusClass = getIgBubbleRadius(isMine, samePrev, sameNext);
+
     return (
       <div
-        className={`relative select-none rounded-2xl px-3.5 py-2.5 ${fontSizeClass} transition ${
-          isMine
-            ? "rounded-br-sm bg-gradient-to-br from-indigo-500 via-blue-600 to-violet-600 text-white shadow-md shadow-indigo-950/40"
-            : "rounded-bl-sm border border-zinc-800/90 bg-[#18181d] text-zinc-100"
+        className={`relative select-none overflow-hidden ${bubbleRadiusClass} ${fontSizeClass} transition ${
+          hasOnlyMedia
+            ? "border border-white/10 bg-zinc-900/80 p-1 shadow-md"
+            : isMine
+            ? `bg-gradient-to-br ${activePreset.outgoingBubble} px-3.5 py-2 text-white shadow-md`
+            : "border border-white/10 bg-[#202026]/90 px-3.5 py-2 text-zinc-100 shadow-sm backdrop-blur-md"
         }`}
       >
+        {/* 多張圖片 IG 拼貼網格 */}
+        {isGallery && galleryUrls.length > 0 && (
+          <div
+            className={`grid gap-1 overflow-hidden rounded-[18px] ${
+              galleryUrls.length === 2
+                ? "w-[240px] max-w-full grid-cols-2 sm:w-[270px]"
+                : galleryUrls.length === 3
+                ? "w-[240px] max-w-full grid-cols-2 sm:w-[270px]"
+                : galleryUrls.length === 4
+                ? "w-[240px] max-w-full grid-cols-2 sm:w-[270px]"
+                : "w-[252px] max-w-full grid-cols-3 sm:w-[285px]"
+            }`}
+          >
+            {galleryUrls.slice(0, 9).map((url, idx) => {
+              const isThreeFirst = galleryUrls.length === 3 && idx === 0;
+              const extraCount = galleryUrls.length - 9;
+              return (
+                <button
+                  key={`${msg.id}-img-${idx}`}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setLightboxState({ urls: galleryUrls, index: idx });
+                  }}
+                  className={`group/photo relative overflow-hidden bg-zinc-900 focus:outline-none ${
+                    isThreeFirst ? "col-span-2 aspect-[16/10]" : "aspect-square"
+                  }`}
+                >
+                  <img
+                    src={url}
+                    alt={`Photo ${idx + 1}`}
+                    loading="lazy"
+                    className="h-full w-full object-cover transition duration-200 group-hover/photo:scale-105"
+                  />
+                  {idx === 8 && extraCount > 0 && (
+                    <div className="absolute inset-0 flex items-center justify-center bg-black/60 text-base font-bold text-white">
+                      +{extraCount}
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* 單張圖片（點擊開啟全螢幕燈箱） */}
         {msg.file_url && isImage && (
-          <a
-            href={msg.file_url}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={(e) => e.stopPropagation()}
-            className="block"
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setLightboxState({ urls: [msg.file_url!], index: 0 });
+            }}
+            className="block overflow-hidden rounded-[18px] focus:outline-none"
           >
             <img
               src={msg.file_url}
               alt={msg.file_name || "Image"}
-              className="max-h-64 w-auto rounded-xl object-contain"
+              className="max-h-64 w-auto rounded-[18px] object-contain"
             />
-          </a>
+          </button>
         )}
 
         {msg.file_url && isVideo && (
@@ -991,7 +1565,7 @@ export default function ChatWindow({
             controls
             playsInline
             preload="metadata"
-            className="max-h-64 w-full rounded-xl bg-black"
+            className="max-h-64 w-full rounded-[18px] bg-black"
           />
         )}
 
@@ -1004,38 +1578,42 @@ export default function ChatWindow({
           </div>
         )}
 
-        {msg.file_url && !isImage && !isVideo && !isAudio && (
-          <a
-            href={msg.file_url}
-            target="_blank"
-            rel="noopener noreferrer"
-            download={msg.file_name || true}
-            onClick={(e) => e.stopPropagation()}
-            className={`flex items-center gap-2.5 rounded-xl p-2.5 transition ${
-              isMine
-                ? "bg-black/20 text-white hover:bg-black/30"
-                : "bg-zinc-900 text-zinc-200 hover:bg-zinc-800"
-            }`}
-          >
-            <FileText className="h-6 w-6 shrink-0" />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-medium">
-                {msg.file_name || "File"}
-              </p>
-              {msg.file_size && (
-                <p className="text-[11px] opacity-70">
-                  {formatFileSize(msg.file_size)}
+        {msg.file_url &&
+          !isGallery &&
+          !isImage &&
+          !isVideo &&
+          !isAudio && (
+            <a
+              href={msg.file_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              download={msg.file_name || true}
+              onClick={(e) => e.stopPropagation()}
+              className={`flex items-center gap-2.5 rounded-xl p-2.5 transition ${
+                isMine
+                  ? "bg-black/20 text-white hover:bg-black/30"
+                  : "bg-zinc-900/90 text-zinc-200 hover:bg-zinc-800"
+              }`}
+            >
+              <FileText className="h-6 w-6 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-medium">
+                  {msg.file_name || "File"}
                 </p>
-              )}
-            </div>
-            <Download className="h-4 w-4 shrink-0" />
-          </a>
-        )}
+                {msg.file_size && (
+                  <p className="text-[11px] opacity-70">
+                    {formatFileSize(msg.file_size)}
+                  </p>
+                )}
+              </div>
+              <Download className="h-4 w-4 shrink-0" />
+            </a>
+          )}
 
         {msg.content && (
           <p
-            className={`whitespace-pre-wrap break-words leading-relaxed ${
-              msg.file_url ? "mt-2" : ""
+            className={`whitespace-pre-wrap break-words leading-[1.45] ${
+              msg.file_url ? "mt-2 px-0.5" : ""
             }`}
           >
             {msg.content}
@@ -1057,32 +1635,11 @@ export default function ChatWindow({
           </div>
         )}
 
-        <div
-          className={`mt-1 flex items-center justify-end gap-1 text-[10px] ${
-            isMine ? "text-indigo-100/75" : "text-zinc-500"
-          }`}
-        >
-          <span>
-            {new Date(msg.created_at).toLocaleTimeString([], {
-              hour: "2-digit",
-              minute: "2-digit",
-            })}
-          </span>
-        </div>
-
-        {msg.reaction && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              triggerReactionWithConfetti(msg, msg.reaction!);
-            }}
-            className={`absolute -bottom-2.5 ${
-              isMine ? "left-2" : "right-2"
-            } flex h-6 min-w-[24px] items-center justify-center rounded-full border border-zinc-700 bg-[#1c1c22] px-1.5 text-xs shadow-md`}
-          >
-            {msg.reaction}
-          </button>
+        {/* 雙擊愛心中央彈跳特效 */}
+        {heartBurstMsgId === msg.id && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/15">
+            <span className="animate-ping text-4xl drop-shadow-lg">❤️</span>
+          </div>
         )}
       </div>
     );
@@ -1090,6 +1647,30 @@ export default function ChatWindow({
 
   return (
     <div className="relative flex h-full w-full min-w-0 flex-col overflow-hidden bg-[#09090b]">
+      {/* 聊天室專屬自訂背景圖層 */}
+      <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+        {wallpaper.type === "image" && wallpaper.imageUrl ? (
+          <>
+            <img
+              src={wallpaper.imageUrl}
+              alt="Chat Wallpaper"
+              className={`h-full w-full object-cover transition-all duration-300 ${
+                wallpaper.blur ? "scale-105 blur-md" : ""
+              }`}
+            />
+            <div
+              style={{ backgroundColor: `rgba(9, 9, 11, ${wallpaper.dimOpacity})` }}
+              className="absolute inset-0 transition-colors duration-200"
+            />
+          </>
+        ) : (
+          <div
+            style={{ background: activePreset.background }}
+            className="h-full w-full transition-all duration-300"
+          />
+        )}
+      </div>
+
       {/* 心情拉炮漂浮特效 */}
       {confettiEmojis.length > 0 && (
         <div className="pointer-events-none fixed inset-0 z-50 overflow-hidden">
@@ -1110,54 +1691,72 @@ export default function ChatWindow({
 
       {/* 頂部提示 Toast */}
       {toastText && (
-        <div className="pointer-events-none fixed left-1/2 top-16 z-50 -translate-x-1/2 rounded-full border border-zinc-700 bg-[#26262a]/95 px-4 py-1.5 text-xs font-medium text-white shadow-xl backdrop-blur-md">
+        <div className="pointer-events-none fixed left-1/2 top-16 z-50 -translate-x-1/2 rounded-full border border-white/15 bg-[#26262a]/95 px-4 py-1.5 text-xs font-medium text-white shadow-xl backdrop-blur-md">
           {toastText}
         </div>
       )}
 
-      {/* 頂部毛玻璃導覽列 */}
-      <header className="flex min-w-0 items-center justify-between border-b border-zinc-800/80 bg-[#121215]/85 px-3 py-3 backdrop-blur-xl sm:px-4">
-        <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+      {/* IG 風格頂部毛玻璃導覽列 */}
+      <header className="relative z-10 flex min-w-0 items-center justify-between border-b border-white/[0.08] bg-[#101014]/75 px-3 py-2.5 backdrop-blur-xl sm:px-4">
+        <div className="flex min-w-0 items-center gap-2.5">
           <button
             type="button"
             onClick={onBack}
-            className="shrink-0 rounded-full p-1.5 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100 md:hidden"
+            className="shrink-0 rounded-full p-1.5 text-zinc-300 transition hover:bg-white/10 hover:text-white md:hidden"
           >
             <ArrowLeft className="h-5 w-5" />
           </button>
-          <Avatar
-            username={receiver.username}
-            avatarUrl={receiver.avatar_url}
-            size="md"
-            ring
-          />
+
+          <div className="relative shrink-0">
+            <Avatar
+              username={receiver.username}
+              avatarUrl={receiver.avatar_url}
+              size="md"
+              ring
+            />
+            <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-[#101014] bg-emerald-500" />
+          </div>
+
           <div className="min-w-0">
-            <h2 className="truncate text-sm font-semibold tracking-wide text-zinc-100">
+            <h2 className="truncate text-[15px] font-semibold tracking-tight text-white">
               {receiver.username}
             </h2>
             {isPeerTyping ? (
-              <p className="animate-pulse truncate text-[11px] font-medium text-indigo-400">
+              <p className="animate-pulse truncate text-[11px] font-medium text-indigo-300">
                 {t.typingStatus}
               </p>
             ) : (
-              <p className="truncate text-[11px] text-emerald-400/90">
+              <p className="truncate text-[11px] text-zinc-400">
                 {t.chatSubHint}
               </p>
             )}
           </div>
         </div>
+
+        {/* 右上角聊天室背景主題按鈕 */}
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setShowWallpaperModal(true)}
+            className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-white/15 hover:text-white"
+            title="自訂聊天室背景"
+          >
+            <Palette className="h-3.5 w-3.5 text-indigo-300" />
+            <span className="hidden sm:inline">聊天室背景</span>
+          </button>
+        </div>
       </header>
 
       {/* 已置頂訊息橫幅 */}
       {pinnedMessage && (
-        <div className="flex min-w-0 items-center justify-between border-b border-zinc-800/80 bg-[#141418] px-3 py-2 text-xs sm:px-4">
+        <div className="relative z-10 flex min-w-0 items-center justify-between border-b border-white/[0.08] bg-[#141419]/80 px-3 py-2 text-xs backdrop-blur-md sm:px-4">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <Pin className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
             <div className="min-w-0 flex-1">
               <p className="text-[10px] font-semibold text-indigo-400">
                 {t.pinnedBanner}
               </p>
-              <p className="truncate text-zinc-300">
+              <p className="truncate text-zinc-200">
                 {getReplySummary(pinnedMessage)}
               </p>
             </div>
@@ -1165,7 +1764,7 @@ export default function ChatWindow({
           <button
             type="button"
             onClick={() => handleTogglePin(pinnedMessage)}
-            className="shrink-0 rounded-full p-1 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
+            className="shrink-0 rounded-full p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
             title={t.menuUnpin}
           >
             <X className="h-3.5 w-3.5" />
@@ -1174,9 +1773,9 @@ export default function ChatWindow({
       )}
 
       {/* 訊息捲動區 */}
-      <div className="min-w-0 flex-1 space-y-3.5 overflow-x-hidden overflow-y-auto px-3 py-4 sm:px-4">
+      <div className="relative z-10 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-3 py-3 sm:px-4">
         {visibleMessages.length === 0 && (
-          <div className="flex h-full flex-col items-center justify-center px-2 text-center text-zinc-500">
+          <div className="flex h-full flex-col items-center justify-center px-2 text-center">
             <div className="mb-3">
               <Avatar
                 username={receiver.username}
@@ -1185,15 +1784,46 @@ export default function ChatWindow({
                 ring
               />
             </div>
-            <p className="text-sm font-medium text-zinc-200">
+            <p className="text-base font-semibold text-white">
               {receiver.username}
             </p>
-            <p className="mt-1 text-xs text-zinc-500">{t.chatSubHint}</p>
+            <p className="mt-1 text-xs text-zinc-400">{t.chatSubHint}</p>
           </div>
         )}
 
-        {visibleMessages.map((msg) => {
+        {visibleMessages.map((msg, index) => {
           const isMine = msg.sender_id === currentUser.id;
+          const prevMsg = index > 0 ? visibleMessages[index - 1] : null;
+          const nextMsg =
+            index < visibleMessages.length - 1
+              ? visibleMessages[index + 1]
+              : null;
+
+          const msgTime = new Date(msg.created_at).getTime();
+          const prevTime = prevMsg
+            ? new Date(prevMsg.created_at).getTime()
+            : 0;
+          const nextTime = nextMsg
+            ? new Date(nextMsg.created_at).getTime()
+            : 0;
+
+          const showTimeDivider =
+            !prevMsg || msgTime - prevTime >= DIVIDER_TIME_GAP_MS;
+
+          const isSameSenderAsPrev =
+            Boolean(prevMsg) &&
+            !prevMsg?.is_unsent &&
+            !msg.is_unsent &&
+            prevMsg?.sender_id === msg.sender_id &&
+            msgTime - prevTime < GROUP_TIME_GAP_MS;
+
+          const isSameSenderAsNext =
+            Boolean(nextMsg) &&
+            !nextMsg?.is_unsent &&
+            !msg.is_unsent &&
+            nextMsg?.sender_id === msg.sender_id &&
+            nextTime - msgTime < GROUP_TIME_GAP_MS;
+
           const isAnySticker =
             msg.file_type === "sticker/builtin" ||
             msg.file_type === "sticker/image";
@@ -1215,25 +1845,33 @@ export default function ChatWindow({
 
           if (msg.is_unsent) {
             return (
-              <div
-                key={msg.id}
-                className={`flex items-center gap-2 ${
-                  isMine ? "justify-end" : "justify-start"
-                }`}
-              >
-                <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/40 px-3.5 py-2 text-xs italic text-zinc-500">
-                  {isMine
-                    ? t.unsentByMe
-                    : `${receiver.username} ${t.unsentByPeer}`}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleDeleteForMe(msg)}
-                  className="rounded-full p-1 text-zinc-600 hover:bg-zinc-800 hover:text-zinc-300"
-                  title={t.menuDeleteForMe}
+              <div key={msg.id} className="mt-3">
+                {showTimeDivider && (
+                  <div className="my-3 text-center">
+                    <span className="rounded-full bg-black/35 px-2.5 py-0.5 text-[11px] font-medium text-zinc-400 backdrop-blur-sm">
+                      {formatSessionDivider(msg.created_at)}
+                    </span>
+                  </div>
+                )}
+                <div
+                  className={`flex items-center gap-2 ${
+                    isMine ? "justify-end" : "justify-start"
+                  }`}
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                  <div className="rounded-full border border-dashed border-white/15 bg-black/35 px-3.5 py-1.5 text-xs italic text-zinc-400 backdrop-blur-sm">
+                    {isMine
+                      ? t.unsentByMe
+                      : `${receiver.username} ${t.unsentByPeer}`}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteForMe(msg)}
+                    className="rounded-full p-1 text-zinc-500 hover:bg-white/10 hover:text-zinc-200"
+                    title={t.menuDeleteForMe}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
             );
           }
@@ -1245,8 +1883,19 @@ export default function ChatWindow({
               onTouchMove={(e) => handleSwipeTouchMove(msg, e)}
               onTouchEnd={() => handleSwipeTouchEnd(msg)}
               onTouchCancel={() => handleSwipeTouchEnd(msg)}
-              className="relative flex w-full min-w-0 flex-col"
+              className={`relative flex w-full min-w-0 flex-col ${
+                isSameSenderAsPrev ? "mt-0.5" : "mt-3"
+              }`}
             >
+              {/* IG 置中時段分隔標籤 */}
+              {showTimeDivider && (
+                <div className="my-2.5 text-center">
+                  <span className="rounded-full bg-black/35 px-2.5 py-0.5 text-[11px] font-medium text-zinc-300/80 backdrop-blur-sm">
+                    {formatSessionDivider(msg.created_at)}
+                  </span>
+                </div>
+              )}
+
               {/* 左滑回覆浮現指示圖示 */}
               {isBeingSwiped && currentOffset < -6 && (
                 <div
@@ -1281,8 +1930,8 @@ export default function ChatWindow({
               >
                 {msg.reply_preview && (
                   <div
-                    className={`mb-1 max-w-[75%] truncate rounded-xl border-l-2 border-indigo-400 bg-zinc-900/90 px-2.5 py-1 text-[11px] text-zinc-400 ${
-                      isMine ? "mr-1" : "ml-1"
+                    className={`mb-1 max-w-[75%] truncate rounded-2xl border-l-2 border-indigo-400 bg-black/45 px-2.5 py-1 text-[11px] text-zinc-300 backdrop-blur-sm ${
+                      isMine ? "mr-1" : "ml-9"
                     }`}
                   >
                     {msg.reply_preview}
@@ -1290,11 +1939,24 @@ export default function ChatWindow({
                 )}
 
                 <div
-                  className={`flex max-w-[84%] items-center gap-1.5 ${
+                  className={`flex max-w-[85%] items-end gap-2 ${
                     isMine ? "flex-row-reverse" : "flex-row"
                   }`}
                 >
-                  {/* 可長按 / 右鍵開啟 IG 選單的訊息區塊 */}
+                  {/* 對方連續訊息底部顯示迷你頭像（IG 經典對齊） */}
+                  {!isMine && (
+                    <div className="w-7 shrink-0">
+                      {!isSameSenderAsNext && (
+                        <Avatar
+                          username={receiver.username}
+                          avatarUrl={receiver.avatar_url}
+                          size="xs"
+                        />
+                      )}
+                    </div>
+                  )}
+
+                  {/* 可長按 / 雙擊 / 右鍵開啟 IG 選單的訊息區塊 */}
                   <div
                     onPointerDown={() => handleMessagePointerDown(msg)}
                     onPointerUp={cancelMessagePressTimer}
@@ -1305,51 +1967,39 @@ export default function ChatWindow({
                       cancelMessagePressTimer();
                       openMessageOverlay(msg);
                     }}
-                    onDoubleClick={() =>
-                      triggerReactionWithConfetti(msg, "❤️")
-                    }
+                    onDoubleClick={() => handleDoubleTapHeart(msg)}
                     className="relative min-w-0 cursor-pointer select-none"
                   >
-                    {renderMessageContentBody(msg, isMine)}
+                    {renderMessageContentBody(
+                      msg,
+                      isMine,
+                      isSameSenderAsPrev,
+                      isSameSenderAsNext
+                    )}
 
-                    {isAnySticker && (
-                      <>
-                        <div
-                          className={`mt-1 flex items-center gap-1 text-[10px] text-zinc-500 ${
-                            isMine ? "justify-end" : "justify-start"
-                          }`}
-                        >
-                          <span>
-                            {new Date(msg.created_at).toLocaleTimeString([], {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}
-                          </span>
-                        </div>
-                        {msg.reaction && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              triggerReactionWithConfetti(msg, msg.reaction!);
-                            }}
-                            className={`absolute bottom-3 ${
-                              isMine ? "-left-2" : "-right-2"
-                            } flex h-6 min-w-[24px] items-center justify-center rounded-full border border-zinc-700 bg-[#1c1c22] px-1.5 text-xs shadow-md`}
-                          >
-                            {msg.reaction}
-                          </button>
-                        )}
-                      </>
+                    {/* 心情回應徽章 */}
+                    {msg.reaction && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          triggerReactionWithConfetti(msg, msg.reaction!);
+                        }}
+                        className={`absolute -bottom-2.5 z-10 ${
+                          isMine ? "left-2" : "right-2"
+                        } flex h-6 min-w-[24px] items-center justify-center rounded-full border border-white/15 bg-[#1e1e24] px-1.5 text-xs shadow-md`}
+                      >
+                        {msg.reaction}
+                      </button>
                     )}
                   </div>
 
-                  {/* 快捷按鈕 */}
-                  <div className="flex shrink-0 items-center gap-0.5 opacity-60 transition sm:opacity-0 sm:group-hover:opacity-100">
+                  {/* 快捷功能按鈕 */}
+                  <div className="flex shrink-0 items-center self-center opacity-50 transition sm:opacity-0 sm:group-hover:opacity-100">
                     <button
                       type="button"
                       onClick={() => openMessageOverlay(msg)}
-                      className="rounded-full p-1.5 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
+                      className="rounded-full p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
                       title={t.menuMore}
                     >
                       <MoreHorizontal className="h-4 w-4" />
@@ -1357,22 +2007,45 @@ export default function ChatWindow({
                   </div>
                 </div>
 
-                {(showReadReceipt || showDeliveredReceipt) && (
+                {/* 群組最後一則顯示精簡時間與已讀狀態 */}
+                {(!isSameSenderAsNext ||
+                  showReadReceipt ||
+                  showDeliveredReceipt ||
+                  isAnySticker) && (
                   <div
-                    className={`pr-1 text-[11px] font-medium ${
-                      msg.reaction ? "mt-3.5" : "mt-1"
-                    } ${showReadReceipt ? "text-zinc-400" : "text-zinc-600"}`}
+                    className={`flex items-center gap-1.5 text-[10px] ${
+                      msg.reaction ? "mt-3" : "mt-1"
+                    } ${isMine ? "pr-1" : "pl-9"}`}
                   >
-                    {showReadReceipt
-                      ? `${t.readStatus} ${
-                          msg.read_at
-                            ? new Date(msg.read_at).toLocaleTimeString([], {
-                                hour: "2-digit",
-                                minute: "2-digit",
-                              })
-                            : ""
-                        }`
-                      : t.deliveredStatus}
+                    {!isSameSenderAsNext && (
+                      <span className="text-zinc-400/80">
+                        {new Date(msg.created_at).toLocaleTimeString([], {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </span>
+                    )}
+                    {(showReadReceipt || showDeliveredReceipt) && (
+                      <span
+                        className={`font-medium ${
+                          showReadReceipt ? "text-zinc-300" : "text-zinc-500"
+                        }`}
+                      >
+                        {showReadReceipt
+                          ? `· ${t.readStatus}${
+                              msg.read_at
+                                ? ` ${new Date(msg.read_at).toLocaleTimeString(
+                                    [],
+                                    {
+                                      hour: "2-digit",
+                                      minute: "2-digit",
+                                    }
+                                  )}`
+                                : ""
+                            }`
+                          : `· ${t.deliveredStatus}`}
+                      </span>
+                    )}
                   </div>
                 )}
               </div>
@@ -1381,13 +2054,13 @@ export default function ChatWindow({
         })}
 
         {isPeerTyping && (
-          <div className="flex items-center gap-2">
+          <div className="mt-3 flex items-end gap-2">
             <Avatar
               username={receiver.username}
               avatarUrl={receiver.avatar_url}
               size="xs"
             />
-            <div className="flex items-center gap-1 rounded-2xl rounded-bl-sm border border-zinc-800/90 bg-[#18181d] px-3.5 py-2.5">
+            <div className="flex items-center gap-1 rounded-[20px] rounded-bl-[6px] border border-white/10 bg-[#202026]/90 px-3.5 py-2.5 backdrop-blur-md">
               <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-zinc-400 [animation-delay:-0.3s]" />
               <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-zinc-400 [animation-delay:-0.15s]" />
               <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-zinc-400" />
@@ -1399,15 +2072,16 @@ export default function ChatWindow({
       </div>
 
       {uploadError && (
-        <div className="border-t border-rose-900/60 bg-rose-950/60 px-3 py-2 text-xs text-rose-300 sm:px-4">
+        <div className="relative z-10 border-t border-rose-900/60 bg-rose-950/80 px-3 py-2 text-xs text-rose-200 backdrop-blur-md sm:px-4">
           {uploadError}
         </div>
       )}
 
+      {/* 引用回覆預覽條 */}
       {replyTarget && (
-        <div className="flex min-w-0 items-center justify-between border-t border-zinc-800 bg-[#121216] px-3 py-2 text-xs sm:px-4">
-          <div className="min-w-0 flex-1 border-l-2 border-indigo-500 pl-2.5">
-            <p className="font-medium text-indigo-400">
+        <div className="relative z-10 flex min-w-0 items-center justify-between border-t border-white/10 bg-[#121217]/90 px-3 py-2 text-xs backdrop-blur-xl sm:px-4">
+          <div className="min-w-0 flex-1 border-l-2 border-indigo-400 pl-2.5">
+            <p className="font-medium text-indigo-300">
               {t.replyingTo}{" "}
               {replyTarget.sender_id === currentUser.id
                 ? t.yourself
@@ -1420,62 +2094,96 @@ export default function ChatWindow({
           <button
             type="button"
             onClick={() => setReplyTarget(null)}
-            className="shrink-0 rounded-full p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+            className="shrink-0 rounded-full p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
       )}
 
-      {selectedFile && (
-        <div className="flex min-w-0 items-center gap-3 border-t border-zinc-800 bg-[#121216] px-3 py-2.5 sm:px-4">
-          {previewUrl && selectedFile.type.startsWith("image/") ? (
-            <img
-              src={previewUrl}
-              alt="Preview"
-              className="h-12 w-12 shrink-0 rounded-xl object-cover ring-1 ring-zinc-700"
-            />
-          ) : (
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-400 ring-1 ring-indigo-500/30">
-              <FileText className="h-6 w-6" />
-            </div>
-          )}
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-xs font-medium text-zinc-200">
-              {selectedFile.name}
-            </p>
-            <p className="text-[11px] text-zinc-500">
-              {formatFileSize(selectedFile.size)}
-            </p>
+      {/* 多圖／多檔橫向縮圖預覽列 */}
+      {pendingAttachments.length > 0 && (
+        <div className="relative z-10 border-t border-white/10 bg-[#121217]/90 px-3 py-2.5 backdrop-blur-xl sm:px-4">
+          <div className="mb-1.5 flex items-center justify-between">
+            <span className="text-[11px] font-medium text-zinc-300">
+              已選取 {pendingAttachments.length} 個項目（最多 {MAX_BATCH_IMAGES} 個）
+            </span>
+            <button
+              type="button"
+              onClick={clearAllPendingAttachments}
+              className="text-[11px] text-zinc-400 hover:text-rose-400"
+            >
+              全部清除
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={clearSelectedFile}
-            className="shrink-0 rounded-full p-1 text-zinc-400 hover:bg-zinc-800"
-          >
-            <X className="h-4 w-4" />
-          </button>
+
+          <div className="flex items-center gap-2 overflow-x-auto pb-1">
+            {pendingAttachments.map((item) => (
+              <div
+                key={item.id}
+                className="relative h-16 w-16 shrink-0 overflow-hidden rounded-2xl border border-white/15 bg-zinc-900"
+              >
+                {item.previewUrl && item.isImage ? (
+                  <img
+                    src={item.previewUrl}
+                    alt={item.file.name}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-full w-full flex-col items-center justify-center p-1 text-center text-indigo-300">
+                    <FileText className="h-5 w-5" />
+                    <span className="mt-0.5 w-full truncate text-[9px] text-zinc-400">
+                      {item.file.name}
+                    </span>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => removePendingAttachment(item.id)}
+                  className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/75 text-white transition hover:bg-rose-600"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            ))}
+
+            {pendingAttachments.length < MAX_BATCH_IMAGES && (
+              <button
+                type="button"
+                onClick={() => mediaInputRef.current?.click()}
+                className="flex h-16 w-16 shrink-0 flex-col items-center justify-center rounded-2xl border border-dashed border-white/20 bg-white/[0.04] text-zinc-300 transition hover:border-indigo-400 hover:text-white"
+                title="繼續加入圖片"
+              >
+                <Plus className="h-5 w-5" />
+                <span className="mt-0.5 text-[10px]">加圖</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
 
       {showStickerPicker && (
-        <StickerPicker
-          userId={currentUser.id}
-          disabled={sending}
-          onSelectBuiltin={handleSendBuiltinSticker}
-          onSelectCustom={handleSendCustomSticker}
-          onClose={() => setShowStickerPicker(false)}
-        />
+        <div className="relative z-10">
+          <StickerPicker
+            userId={currentUser.id}
+            disabled={sending}
+            onSelectBuiltin={handleSendBuiltinSticker}
+            onSelectCustom={handleSendCustomSticker}
+            onClose={() => setShowStickerPicker(false)}
+          />
+        </div>
       )}
 
-      {/* 底部輸入列 */}
+      {/* IG 膠囊型底部輸入列 */}
       <form
         onSubmit={handleSend}
-        className="flex w-full min-w-0 items-center gap-1 border-t border-zinc-800/80 bg-[#121215]/90 px-2.5 py-2.5 backdrop-blur-xl sm:gap-1.5 sm:px-3"
+        className="relative z-10 w-full min-w-0 bg-gradient-to-t from-black/70 via-black/40 to-transparent px-2.5 py-2.5 sm:px-3.5"
       >
         <input
           ref={mediaInputRef}
           type="file"
+          multiple
           accept="image/*,image/gif,image/webp,video/*"
           onChange={handleFilePick}
           className="hidden"
@@ -1483,64 +2191,380 @@ export default function ChatWindow({
         <input
           ref={fileInputRef}
           type="file"
+          multiple
           onChange={handleFilePick}
           className="hidden"
         />
 
-        <button
-          type="button"
-          onClick={() => mediaInputRef.current?.click()}
-          disabled={sending}
-          className="shrink-0 rounded-full p-1.5 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-40 sm:p-2"
-        >
-          <ImageIcon className="h-5 w-5" />
-        </button>
+        <div className="flex w-full min-w-0 items-center gap-1.5 rounded-full border border-white/15 bg-[#18181f]/90 px-2 py-1.5 shadow-xl backdrop-blur-xl">
+          {/* 左側 IG 漸層相簿／多圖按鈕 */}
+          <button
+            type="button"
+            onClick={() => mediaInputRef.current?.click()}
+            disabled={sending}
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr ${activePreset.outgoingBubble} text-white shadow transition hover:brightness-110 disabled:opacity-40`}
+            title="選擇單張或多張相片"
+          >
+            <Camera className="h-4 w-4" />
+          </button>
 
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          disabled={sending}
-          className="shrink-0 rounded-full p-1.5 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-40 sm:p-2"
-        >
-          <Paperclip className="h-5 w-5" />
-        </button>
+          <input
+            ref={textInputRef}
+            type="text"
+            value={text}
+            onChange={(e) => handleTextChange(e.target.value)}
+            onPaste={handleInputPaste}
+            placeholder={
+              pendingAttachments.length > 0
+                ? t.captionPlaceholder
+                : t.inputPlaceholder
+            }
+            disabled={sending}
+            className="min-w-0 flex-1 bg-transparent px-2 py-1 text-base text-white placeholder-zinc-400 outline-none disabled:opacity-50 sm:text-sm"
+          />
 
-        <input
-          ref={textInputRef}
-          type="text"
-          value={text}
-          onChange={(e) => handleTextChange(e.target.value)}
-          onPaste={handleInputPaste}
-          placeholder={selectedFile ? t.captionPlaceholder : t.inputPlaceholder}
-          disabled={sending}
-          className="min-w-0 flex-1 rounded-full border border-zinc-800 bg-zinc-900/90 px-3.5 py-2 text-base text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-indigo-500 disabled:opacity-50 sm:px-4 sm:text-sm"
-        />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={sending}
+            className="shrink-0 rounded-full p-1.5 text-zinc-300 transition hover:bg-white/10 hover:text-white disabled:opacity-40"
+            title="附加檔案"
+          >
+            <Paperclip className="h-4 w-4" />
+          </button>
 
-        <button
-          type="button"
-          onClick={() => setShowStickerPicker((prev) => !prev)}
-          disabled={sending}
-          className={`shrink-0 rounded-full p-1.5 transition disabled:opacity-40 sm:p-2 ${
-            showStickerPicker
-              ? "bg-indigo-600/20 text-indigo-400"
-              : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-          }`}
-        >
-          <Smile className="h-5 w-5" />
-        </button>
+          <button
+            type="button"
+            onClick={() => setShowStickerPicker((prev) => !prev)}
+            disabled={sending}
+            className={`shrink-0 rounded-full p-1.5 transition disabled:opacity-40 ${
+              showStickerPicker
+                ? "bg-indigo-500/25 text-indigo-300"
+                : "text-zinc-300 hover:bg-white/10 hover:text-white"
+            }`}
+            title="貼圖與 GIF"
+          >
+            <Smile className="h-4 w-4" />
+          </button>
 
-        <button
-          type="submit"
-          disabled={sending || (!text.trim() && !selectedFile)}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-indigo-500 to-violet-600 text-white shadow-md shadow-indigo-950/50 transition hover:brightness-110 disabled:opacity-35 sm:h-10 sm:w-10"
-        >
-          {sending ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Send className="h-4 w-4" />
+          {(text.trim() || pendingAttachments.length > 0) && (
+            <button
+              type="submit"
+              disabled={sending}
+              className={`flex h-8 shrink-0 items-center justify-center gap-1 rounded-full bg-gradient-to-r ${activePreset.outgoingBubble} px-3.5 text-xs font-semibold text-white shadow transition hover:brightness-110 disabled:opacity-40`}
+            >
+              {sending ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <>
+                  <span>傳送</span>
+                  <Send className="h-3 w-3" />
+                </>
+              )}
+            </button>
           )}
-        </button>
+        </div>
       </form>
+
+      {/* 自訂此聊天室背景設定彈窗 */}
+      {showWallpaperModal && (
+        <div
+          onClick={() => setShowWallpaperModal(false)}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-t-3xl border border-zinc-800 bg-[#16161c] p-5 shadow-2xl sm:rounded-3xl"
+          >
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-zinc-700 sm:hidden" />
+
+            <div className="mb-4 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-400">
+                  <Sparkles className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-white">
+                    自訂聊天室背景
+                  </h3>
+                  <p className="text-xs text-zinc-400">
+                    僅套用於與「{receiver.username}」的對話
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowWallpaperModal(false)}
+                className="rounded-full p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="max-h-[72dvh] space-y-4 overflow-y-auto pr-0.5">
+              {/* 從相簿上傳自訂圖片 */}
+              <div>
+                <input
+                  ref={wallpaperInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleWallpaperFilePick}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={uploadingWallpaper}
+                  onClick={() => wallpaperInputRef.current?.click()}
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl border border-indigo-500/40 bg-indigo-500/15 py-3 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-500/25 disabled:opacity-50"
+                >
+                  {uploadingWallpaper ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <ImagePlus className="h-4 w-4" />
+                  )}
+                  <span>
+                    {uploadingWallpaper
+                      ? "正在套用背景圖片..."
+                      : "從相簿選擇自訂背景圖片"}
+                  </span>
+                </button>
+              </div>
+
+              {/* 若使用圖片背景，提供暗度與模糊微調 */}
+              {wallpaper.type === "image" && wallpaper.imageUrl && (
+                <div className="space-y-3 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5">
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between text-xs">
+                      <span className="font-medium text-zinc-200">
+                        背景遮罩暗度（提升文字清晰度）
+                      </span>
+                      <span className="text-zinc-400">
+                        {Math.round(wallpaper.dimOpacity * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.1}
+                      max={0.8}
+                      step={0.05}
+                      value={wallpaper.dimOpacity}
+                      onChange={(e) =>
+                        saveWallpaperConfig({
+                          ...wallpaper,
+                          dimOpacity: parseFloat(e.target.value),
+                        })
+                      }
+                      className="w-full accent-indigo-500"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-zinc-200">
+                      背景柔焦模糊效果
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        saveWallpaperConfig({
+                          ...wallpaper,
+                          blur: !wallpaper.blur,
+                        })
+                      }
+                      className={`relative h-6 w-11 rounded-full transition ${
+                        wallpaper.blur ? "bg-indigo-600" : "bg-zinc-700"
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition ${
+                          wallpaper.blur ? "left-5" : "left-0.5"
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* 內建 IG 質感漸層主題 */}
+              <div>
+                <p className="mb-2 text-xs font-semibold text-zinc-300">
+                  IG 質感漸層主題
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {WALLPAPER_PRESETS.map((preset) => {
+                    const isSelected =
+                      wallpaper.type !== "image" &&
+                      wallpaper.presetId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() =>
+                          saveWallpaperConfig({
+                            type:
+                              preset.id === "default" ? "default" : "preset",
+                            presetId: preset.id,
+                            dimOpacity: wallpaper.dimOpacity,
+                            blur: false,
+                          })
+                        }
+                        className={`flex items-center justify-between rounded-2xl border p-2.5 text-left transition ${
+                          isSelected
+                            ? "border-indigo-500 bg-indigo-500/15 text-white"
+                            : "border-zinc-800 bg-zinc-900/60 text-zinc-300 hover:border-zinc-700"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <span
+                            className={`h-7 w-7 shrink-0 rounded-full border border-white/20 ${preset.swatch}`}
+                          />
+                          <span className="text-xs font-medium">
+                            {preset.name}
+                          </span>
+                        </div>
+                        {isSelected && (
+                          <Check className="h-4 w-4 shrink-0 text-indigo-400" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 重設回預設 */}
+              {wallpaper.type !== "default" && (
+                <button
+                  type="button"
+                  onClick={() => saveWallpaperConfig(DEFAULT_WALLPAPER)}
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 py-2.5 text-xs font-medium text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-200"
+                >
+                  恢復預設純黑背景
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 全螢幕圖片燈箱預覽器（支援多圖左右切換與下載） */}
+      {lightboxState && (
+        <div
+          onClick={() => setLightboxState(null)}
+          className="fixed inset-0 z-50 flex flex-col items-center justify-between bg-black/92 p-4 backdrop-blur-md"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex w-full max-w-3xl items-center justify-between text-white"
+          >
+            <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-medium">
+              {lightboxState.index + 1} / {lightboxState.urls.length}
+            </span>
+
+            <div className="flex items-center gap-2">
+              <a
+                href={lightboxState.urls[lightboxState.index]}
+                download
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"
+                title="開啟／下載原圖"
+              >
+                <Download className="h-4 w-4" />
+              </a>
+              <button
+                type="button"
+                onClick={() => setLightboxState(null)}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+          </div>
+
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative flex max-h-[78dvh] w-full max-w-4xl flex-1 items-center justify-center"
+          >
+            {lightboxState.urls.length > 1 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setLightboxState((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          index:
+                            (prev.index - 1 + prev.urls.length) %
+                            prev.urls.length,
+                        }
+                      : null
+                  )
+                }
+                className="absolute left-1 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur hover:bg-black/80"
+              >
+                <ChevronLeft className="h-6 w-6" />
+              </button>
+            )}
+
+            <img
+              src={lightboxState.urls[lightboxState.index]}
+              alt="Full Preview"
+              className="max-h-[76dvh] max-w-full rounded-2xl object-contain shadow-2xl"
+            />
+
+            {lightboxState.urls.length > 1 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setLightboxState((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          index: (prev.index + 1) % prev.urls.length,
+                        }
+                      : null
+                  )
+                }
+                className="absolute right-1 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur hover:bg-black/80"
+              >
+                <ChevronRight className="h-6 w-6" />
+              </button>
+            )}
+          </div>
+
+          {/* 底部多圖縮圖導覽列 */}
+          {lightboxState.urls.length > 1 ? (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-w-full items-center gap-2 overflow-x-auto rounded-2xl bg-white/10 p-2 backdrop-blur-md"
+            >
+              {lightboxState.urls.map((url, idx) => (
+                <button
+                  key={`lb-thumb-${idx}`}
+                  type="button"
+                  onClick={() =>
+                    setLightboxState((prev) =>
+                      prev ? { ...prev, index: idx } : null
+                    )
+                  }
+                  className={`h-12 w-12 shrink-0 overflow-hidden rounded-xl border-2 transition ${
+                    lightboxState.index === idx
+                      ? "border-indigo-400 scale-105"
+                      : "border-transparent opacity-60 hover:opacity-100"
+                  }`}
+                >
+                  <img
+                    src={url}
+                    alt={`Thumb ${idx + 1}`}
+                    className="h-full w-full object-cover"
+                  />
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="h-2" />
+          )}
+        </div>
+      )}
 
       {/* IG 風格長按訊息全螢幕毛玻璃覆蓋選單 */}
       {overlayMsg && (
