@@ -4,6 +4,14 @@ export interface Profile {
   created_at?: string;
 }
 
+export interface Friendship {
+  id: string;
+  requester_id: string;
+  addressee_id: string;
+  status: "pending" | "accepted";
+  created_at: string;
+}
+
 export interface Message {
   id: string;
   sender_id: string;
@@ -13,5 +21,10 @@ export interface Message {
   file_name?: string | null;
   file_type?: string | null;
   file_size?: number | null;
+  is_unsent?: boolean;
+  deleted_by?: string[];
+  reply_to_id?: string | null;
+  reply_preview?: string | null;
+  reaction?: string | null;
   created_at: string;
 }
