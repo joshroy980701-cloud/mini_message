@@ -21,11 +21,19 @@ export default function Home() {
   const [submitting, setSubmitting] = useState(false);
 
   const loadUserAndContacts = async (user: User) => {
-    let { data: profile } = await supabase
+    const { data: existing, error: selectError } = await supabase
       .from("profiles")
       .select("*")
       .eq("id", user.id)
-      .single();
+      .maybeSingle();
+
+    if (selectError) {
+      setAuthError(`讀取個人資料失敗：${selectError.message}`);
+      setLoading(false);
+      return;
+    }
+
+    let profile = existing;
 
     if (!profile) {
       const metaName =
@@ -37,12 +45,12 @@ export default function Home() {
 
       const { data: created, error: createError } = await supabase
         .from("profiles")
-        .upsert({ id: user.id, username: fallbackName })
+        .insert({ id: user.id, username: fallbackName })
         .select()
         .single();
 
       if (createError) {
-        setAuthError(`無法建立個人資料：${createError.message}`);
+        setAuthError(`建立個人資料失敗：${createError.message}`);
         setLoading(false);
         return;
       }
