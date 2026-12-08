@@ -1,6 +1,7 @@
 export interface Profile {
   id: string;
   username: string;
+  avatar_url?: string | null;
   created_at?: string;
 }
 
@@ -26,5 +27,6 @@ export interface Message {
   reply_to_id?: string | null;
   reply_preview?: string | null;
   reaction?: string | null;
+  read_at?: string | null;
   created_at: string;
 }
