@@ -14,6 +14,7 @@ import {
   Paperclip,
   RotateCcw,
   Send,
+  Smile,
   Trash2,
   X,
 } from "lucide-react";
@@ -21,6 +22,12 @@ import type { RealtimeChannel } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import { Message, Profile } from "@/types/chat";
 import Avatar from "@/components/Avatar";
+import StickerPicker, {
+  BUILTIN_STICKERS,
+  BuiltinSticker,
+  CustomStickerItem,
+  renderBuiltinStickerCard,
+} from "@/components/StickerPicker";
 
 interface ChatWindowProps {
   currentUser: Profile;
@@ -48,6 +55,7 @@ export default function ChatWindow({
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [uploadError, setUploadError] = useState("");
+  const [showStickerPicker, setShowStickerPicker] = useState(false);
 
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
   const [replyTarget, setReplyTarget] = useState<Message | null>(null);
@@ -223,7 +231,7 @@ export default function ChatWindow({
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length, isPeerTyping]);
+  }, [messages.length, isPeerTyping, showStickerPicker]);
 
   const sendTypingSignal = (typing: boolean) => {
     const channel = typingChannelRef.current;
@@ -289,11 +297,218 @@ export default function ChatWindow({
 
   const getReplySummary = (msg: Message) => {
     if (msg.is_unsent) return "已收回的訊息";
+    if (msg.file_type === "sticker/builtin") {
+      return `[貼圖] ${msg.file_name || "動態貼圖"}`;
+    }
+    if (msg.file_type === "sticker/image") {
+      return "[GIF / 貼圖]";
+    }
     if (msg.content?.trim()) return msg.content.trim();
+    if (msg.file_type === "image/gif") return "[GIF 動圖]";
     if (msg.file_type?.startsWith("image/")) return "[圖片]";
     if (msg.file_type?.startsWith("video/")) return "[影片]";
     if (msg.file_name) return `[檔案] ${msg.file_name}`;
     return "訊息";
+  };
+
+  const buildReplyPreview = () => {
+    if (!replyTarget) return null;
+    return `${
+      replyTarget.sender_id === currentUser.id
+        ? currentUser.username
+        : receiver.username
+    }：${getReplySummary(replyTarget)}`;
+  };
+
+  // 直接上傳並發送檔案（用於手機鍵盤貼圖／GIF 貼上，或附件傳送）
+  const uploadAndSendFile = async (
+    file: File,
+    captionText: string,
+    asKeyboardSticker = false
+  ) => {
+    if (sending) return;
+    if (file.size > 50 * 1024 * 1024) {
+      setUploadError("檔案大小超過 50MB 上限，請選擇較小的檔案。");
+      return;
+    }
+
+    setSending(true);
+    setUploadError("");
+
+    try {
+      const ext = file.name.includes(".")
+        ? file.name.split(".").pop()?.replace(/[^a-zA-Z0-9]/g, "") || "gif"
+        : file.type === "image/gif"
+        ? "gif"
+        : file.type === "image/webp"
+        ? "webp"
+        : "png";
+
+      const storagePath = `${currentUser.id}/${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2, 8)}.${ext}`;
+
+      const { error: uploadErr } = await supabase.storage
+        .from("chat-attachments")
+        .upload(storagePath, file, {
+          contentType: file.type || "application/octet-stream",
+          upsert: false,
+        });
+
+      if (uploadErr) {
+        throw new Error(`檔案上傳失敗：${uploadErr.message}`);
+      }
+
+      const { data: publicData } = supabase.storage
+        .from("chat-attachments")
+        .getPublicUrl(storagePath);
+
+      const finalFileType = asKeyboardSticker
+        ? "sticker/image"
+        : file.type || "application/octet-stream";
+
+      const { data: inserted, error: insertErr } = await supabase
+        .from("messages")
+        .insert({
+          sender_id: currentUser.id,
+          receiver_id: receiver.id,
+          content: captionText.trim() || "",
+          file_url: publicData.publicUrl,
+          file_name: file.name || `sticker.${ext}`,
+          file_type: finalFileType,
+          file_size: file.size,
+          reply_to_id: replyTarget?.id || null,
+          reply_preview: buildReplyPreview(),
+        })
+        .select()
+        .single();
+
+      if (insertErr) {
+        throw new Error(`傳送失敗：${insertErr.message}`);
+      }
+
+      if (inserted) {
+        setMessages((prev) =>
+          prev.some((m) => m.id === inserted.id)
+            ? prev
+            : [...prev, inserted as Message]
+        );
+      }
+
+      setReplyTarget(null);
+    } catch (err: unknown) {
+      setUploadError(
+        err instanceof Error ? err.message : "傳送時發生錯誤，請稍後再試"
+      );
+    } finally {
+      setSending(false);
+    }
+  };
+
+  // 攔截手機鍵盤貼圖 / GIF 貼上事件（Gboard、iOS 鍵盤貼圖、剪貼簿圖片）
+  const handleInputPaste = async (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const files = Array.from(e.clipboardData?.files || []);
+    if (files.length === 0 && e.clipboardData?.items) {
+      for (const item of Array.from(e.clipboardData.items)) {
+        if (item.kind === "file") {
+          const f = item.getAsFile();
+          if (f) files.push(f);
+        }
+      }
+    }
+
+    if (files.length === 0) return;
+
+    e.preventDefault();
+    const pastedFile = files[0];
+    const isStickerOrGif =
+      pastedFile.type === "image/gif" ||
+      pastedFile.type === "image/webp" ||
+      (pastedFile.type.startsWith("image/") && !text.trim());
+
+    const currentCaption = text;
+    setText("");
+    setShowStickerPicker(false);
+    await uploadAndSendFile(pastedFile, currentCaption, isStickerOrGif);
+  };
+
+  // 發送內建動態貼圖
+  const handleSendBuiltinSticker = async (sticker: BuiltinSticker) => {
+    if (sending) return;
+    setSending(true);
+    setUploadError("");
+    setShowStickerPicker(false);
+
+    try {
+      const { data: inserted, error } = await supabase
+        .from("messages")
+        .insert({
+          sender_id: currentUser.id,
+          receiver_id: receiver.id,
+          content: sticker.id,
+          file_name: sticker.label,
+          file_type: "sticker/builtin",
+          reply_to_id: replyTarget?.id || null,
+          reply_preview: buildReplyPreview(),
+        })
+        .select()
+        .single();
+
+      if (error) throw new Error(error.message);
+
+      if (inserted) {
+        setMessages((prev) =>
+          prev.some((m) => m.id === inserted.id)
+            ? prev
+            : [...prev, inserted as Message]
+        );
+      }
+      setReplyTarget(null);
+    } catch (err: unknown) {
+      setUploadError(err instanceof Error ? err.message : "貼圖傳送失敗");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  // 發送自訂 GIF / 圖片貼圖
+  const handleSendCustomSticker = async (sticker: CustomStickerItem) => {
+    if (sending) return;
+    setSending(true);
+    setUploadError("");
+    setShowStickerPicker(false);
+
+    try {
+      const { data: inserted, error } = await supabase
+        .from("messages")
+        .insert({
+          sender_id: currentUser.id,
+          receiver_id: receiver.id,
+          content: "",
+          file_url: sticker.url,
+          file_name: sticker.name,
+          file_type: "sticker/image",
+          reply_to_id: replyTarget?.id || null,
+          reply_preview: buildReplyPreview(),
+        })
+        .select()
+        .single();
+
+      if (error) throw new Error(error.message);
+
+      if (inserted) {
+        setMessages((prev) =>
+          prev.some((m) => m.id === inserted.id)
+            ? prev
+            : [...prev, inserted as Message]
+        );
+      }
+      setReplyTarget(null);
+    } catch (err: unknown) {
+      setUploadError(err instanceof Error ? err.message : "GIF 傳送失敗");
+    } finally {
+      setSending(false);
+    }
   };
 
   const handleSend = async (e: React.FormEvent) => {
@@ -304,67 +519,30 @@ export default function ChatWindow({
     if (stopTypingTimerRef.current) clearTimeout(stopTypingTimerRef.current);
     lastTypingSentRef.current = 0;
     sendTypingSignal(false);
+    setShowStickerPicker(false);
+
+    if (selectedFile) {
+      const fileToSend = selectedFile;
+      const caption = text;
+      setText("");
+      clearSelectedFile();
+      await uploadAndSendFile(fileToSend, caption, false);
+      return;
+    }
 
     setSending(true);
     setUploadError("");
 
     try {
-      let fileUrl: string | null = null;
-      let fileName: string | null = null;
-      let fileType: string | null = null;
-      let fileSize: number | null = null;
-
-      if (selectedFile) {
-        const ext = selectedFile.name.includes(".")
-          ? selectedFile.name.split(".").pop()?.replace(/[^a-zA-Z0-9]/g, "") ||
-            "bin"
-          : "bin";
-        const storagePath = `${currentUser.id}/${Date.now()}-${Math.random()
-          .toString(36)
-          .slice(2, 8)}.${ext}`;
-
-        const { error: uploadErr } = await supabase.storage
-          .from("chat-attachments")
-          .upload(storagePath, selectedFile, {
-            contentType: selectedFile.type || "application/octet-stream",
-            upsert: false,
-          });
-
-        if (uploadErr) {
-          throw new Error(`檔案上傳失敗：${uploadErr.message}`);
-        }
-
-        const { data: publicData } = supabase.storage
-          .from("chat-attachments")
-          .getPublicUrl(storagePath);
-
-        fileUrl = publicData.publicUrl;
-        fileName = selectedFile.name;
-        fileType = selectedFile.type || "application/octet-stream";
-        fileSize = selectedFile.size;
-      }
-
       const trimmedText = text.trim();
-      const replyPreviewText = replyTarget
-        ? `${
-            replyTarget.sender_id === currentUser.id
-              ? currentUser.username
-              : receiver.username
-          }：${getReplySummary(replyTarget)}`
-        : null;
-
       const { data: inserted, error: insertErr } = await supabase
         .from("messages")
         .insert({
           sender_id: currentUser.id,
           receiver_id: receiver.id,
-          content: trimmedText || "",
-          file_url: fileUrl,
-          file_name: fileName,
-          file_type: fileType,
-          file_size: fileSize,
+          content: trimmedText,
           reply_to_id: replyTarget?.id || null,
-          reply_preview: replyPreviewText,
+          reply_preview: buildReplyPreview(),
         })
         .select()
         .single();
@@ -383,7 +561,6 @@ export default function ChatWindow({
 
       setText("");
       setReplyTarget(null);
-      clearSelectedFile();
     } catch (err: unknown) {
       setUploadError(
         err instanceof Error ? err.message : "傳送時發生錯誤，請稍後再試"
@@ -462,7 +639,7 @@ export default function ChatWindow({
 
   const handleCopy = async (msg: Message) => {
     setActiveMenuId(null);
-    if (!msg.content) return;
+    if (!msg.content || msg.file_type === "sticker/builtin") return;
     await navigator.clipboard.writeText(msg.content);
     setCopiedId(msg.id);
     setTimeout(() => setCopiedId(null), 1500);
@@ -472,7 +649,6 @@ export default function ChatWindow({
     (m) => !m.deleted_by?.includes(currentUser.id)
   );
 
-  // 找出最後一則已讀的我方訊息 ID，以及整體最後一則訊息 ID
   const lastReadOutgoingId = [...visibleMessages]
     .reverse()
     .find(
@@ -512,7 +688,7 @@ export default function ChatWindow({
               </p>
             ) : (
               <p className="text-[11px] text-emerald-400/90">
-                雙擊送愛心 · 點選訊息可收回或刪除
+                支援貼圖、GIF 動圖與鍵盤貼圖 · 雙擊送愛心
               </p>
             )}
           </div>
@@ -535,14 +711,18 @@ export default function ChatWindow({
               {receiver.username}
             </p>
             <p className="mt-1 text-xs text-zinc-500">
-              傳送第一則訊息、GIF 或照片開始對話
+              點右下角笑臉發送貼圖，或直接用手機鍵盤傳送 GIF
             </p>
           </div>
         )}
 
         {visibleMessages.map((msg) => {
           const isMine = msg.sender_id === currentUser.id;
-          const isImage = msg.file_type?.startsWith("image/");
+          const isBuiltinSticker = msg.file_type === "sticker/builtin";
+          const isImageSticker = msg.file_type === "sticker/image";
+          const isAnySticker = isBuiltinSticker || isImageSticker;
+
+          const isImage = !isImageSticker && msg.file_type?.startsWith("image/");
           const isVideo = msg.file_type?.startsWith("video/");
           const isAudio = msg.file_type?.startsWith("audio/");
           const isMenuOpen = activeMenuId === msg.id;
@@ -582,6 +762,11 @@ export default function ChatWindow({
             );
           }
 
+          const matchedBuiltin = isBuiltinSticker
+            ? BUILTIN_STICKERS.find((s) => s.id === msg.content) ||
+              BUILTIN_STICKERS[0]
+            : null;
+
           return (
             <div
               key={msg.id}
@@ -605,125 +790,173 @@ export default function ChatWindow({
                   isMine ? "flex-row-reverse" : "flex-row"
                 }`}
               >
-                {/* 訊息泡泡本體（雙擊送愛心） */}
-                <div
-                  onDoubleClick={() => handleReact(msg, "❤️")}
-                  className={`relative select-none rounded-2xl px-3.5 py-2.5 text-sm transition ${
-                    isMine
-                      ? "rounded-br-sm bg-gradient-to-br from-indigo-500 via-blue-600 to-violet-600 text-white shadow-md shadow-indigo-950/40"
-                      : "rounded-bl-sm border border-zinc-800/90 bg-[#18181d] text-zinc-100"
-                  }`}
-                >
-                  {msg.file_url && isImage && (
-                    <a
-                      href={msg.file_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="block"
-                    >
+                {/* 無底框大貼圖 / GIF 貼圖顯示 */}
+                {isAnySticker ? (
+                  <div
+                    onDoubleClick={() => handleReact(msg, "❤️")}
+                    className="relative select-none"
+                  >
+                    {isBuiltinSticker &&
+                      matchedBuiltin &&
+                      renderBuiltinStickerCard(matchedBuiltin)}
+
+                    {isImageSticker && msg.file_url && (
                       <img
                         src={msg.file_url}
-                        alt={msg.file_name || "圖片"}
-                        className="max-h-64 w-auto rounded-xl object-contain"
+                        alt={msg.file_name || "貼圖"}
+                        className="max-h-40 max-w-[180px] rounded-2xl object-contain drop-shadow-md"
                       />
-                    </a>
-                  )}
+                    )}
 
-                  {msg.file_url && isVideo && (
-                    <video
-                      src={msg.file_url}
-                      controls
-                      playsInline
-                      preload="metadata"
-                      className="max-h-64 w-full rounded-xl bg-black"
-                    />
-                  )}
-
-                  {msg.file_url && isAudio && (
-                    <div className="space-y-1">
-                      <p className="truncate text-xs opacity-85">
-                        {msg.file_name || "音訊檔案"}
-                      </p>
-                      <audio
-                        src={msg.file_url}
-                        controls
-                        className="h-9 max-w-[230px]"
-                      />
+                    <div
+                      className={`mt-1 flex items-center gap-1 text-[10px] text-zinc-500 ${
+                        isMine ? "justify-end" : "justify-start"
+                      }`}
+                    >
+                      <span>
+                        {new Date(msg.created_at).toLocaleTimeString([], {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </span>
                     </div>
-                  )}
 
-                  {msg.file_url && !isImage && !isVideo && !isAudio && (
-                    <a
-                      href={msg.file_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      download={msg.file_name || true}
-                      className={`flex items-center gap-2.5 rounded-xl p-2.5 transition ${
-                        isMine
-                          ? "bg-black/20 text-white hover:bg-black/30"
-                          : "bg-zinc-900 text-zinc-200 hover:bg-zinc-800"
-                      }`}
-                    >
-                      <FileText className="h-6 w-6 shrink-0" />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-xs font-medium">
-                          {msg.file_name || "附件檔案"}
-                        </p>
-                        {msg.file_size && (
-                          <p className="text-[11px] opacity-70">
-                            {formatFileSize(msg.file_size)}
-                          </p>
-                        )}
-                      </div>
-                      <Download className="h-4 w-4 shrink-0" />
-                    </a>
-                  )}
-
-                  {msg.content && (
-                    <p
-                      className={`whitespace-pre-wrap break-words leading-relaxed ${
-                        msg.file_url ? "mt-2" : ""
-                      }`}
-                    >
-                      {msg.content}
-                    </p>
-                  )}
-
+                    {msg.reaction && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleReact(msg, msg.reaction!);
+                        }}
+                        className={`absolute bottom-3 ${
+                          isMine ? "-left-2" : "-right-2"
+                        } flex h-6 min-w-[24px] items-center justify-center rounded-full border border-zinc-700 bg-[#1c1c22] px-1.5 text-xs shadow-md`}
+                      >
+                        {msg.reaction}
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  /* 一般訊息與多媒體氣泡（雙擊送愛心） */
                   <div
-                    className={`mt-1 flex items-center justify-end gap-1 text-[10px] ${
-                      isMine ? "text-indigo-100/75" : "text-zinc-500"
+                    onDoubleClick={() => handleReact(msg, "❤️")}
+                    className={`relative select-none rounded-2xl px-3.5 py-2.5 text-sm transition ${
+                      isMine
+                        ? "rounded-br-sm bg-gradient-to-br from-indigo-500 via-blue-600 to-violet-600 text-white shadow-md shadow-indigo-950/40"
+                        : "rounded-bl-sm border border-zinc-800/90 bg-[#18181d] text-zinc-100"
                     }`}
                   >
-                    {copiedId === msg.id && (
-                      <span className="inline-flex items-center gap-0.5 text-emerald-300">
-                        <Check className="h-2.5 w-2.5" />
-                        已複製
-                      </span>
+                    {msg.file_url && isImage && (
+                      <a
+                        href={msg.file_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="block"
+                      >
+                        <img
+                          src={msg.file_url}
+                          alt={msg.file_name || "圖片"}
+                          className="max-h-64 w-auto rounded-xl object-contain"
+                        />
+                      </a>
                     )}
-                    <span>
-                      {new Date(msg.created_at).toLocaleTimeString([], {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </span>
-                  </div>
 
-                  {/* 表情符號徽章 */}
-                  {msg.reaction && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleReact(msg, msg.reaction!);
-                      }}
-                      className={`absolute -bottom-2.5 ${
-                        isMine ? "left-2" : "right-2"
-                      } flex h-6 min-w-[24px] items-center justify-center rounded-full border border-zinc-700 bg-[#1c1c22] px-1.5 text-xs shadow-md`}
+                    {msg.file_url && isVideo && (
+                      <video
+                        src={msg.file_url}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        className="max-h-64 w-full rounded-xl bg-black"
+                      />
+                    )}
+
+                    {msg.file_url && isAudio && (
+                      <div className="space-y-1">
+                        <p className="truncate text-xs opacity-85">
+                          {msg.file_name || "音訊檔案"}
+                        </p>
+                        <audio
+                          src={msg.file_url}
+                          controls
+                          className="h-9 max-w-[230px]"
+                        />
+                      </div>
+                    )}
+
+                    {msg.file_url && !isImage && !isVideo && !isAudio && (
+                      <a
+                        href={msg.file_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        download={msg.file_name || true}
+                        className={`flex items-center gap-2.5 rounded-xl p-2.5 transition ${
+                          isMine
+                            ? "bg-black/20 text-white hover:bg-black/30"
+                            : "bg-zinc-900 text-zinc-200 hover:bg-zinc-800"
+                        }`}
+                      >
+                        <FileText className="h-6 w-6 shrink-0" />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-medium">
+                            {msg.file_name || "附件檔案"}
+                          </p>
+                          {msg.file_size && (
+                            <p className="text-[11px] opacity-70">
+                              {formatFileSize(msg.file_size)}
+                            </p>
+                          )}
+                        </div>
+                        <Download className="h-4 w-4 shrink-0" />
+                      </a>
+                    )}
+
+                    {msg.content && (
+                      <p
+                        className={`whitespace-pre-wrap break-words leading-relaxed ${
+                          msg.file_url ? "mt-2" : ""
+                        }`}
+                      >
+                        {msg.content}
+                      </p>
+                    )}
+
+                    <div
+                      className={`mt-1 flex items-center justify-end gap-1 text-[10px] ${
+                        isMine ? "text-indigo-100/75" : "text-zinc-500"
+                      }`}
                     >
-                      {msg.reaction}
-                    </button>
-                  )}
-                </div>
+                      {copiedId === msg.id && (
+                        <span className="inline-flex items-center gap-0.5 text-emerald-300">
+                          <Check className="h-2.5 w-2.5" />
+                          已複製
+                        </span>
+                      )}
+                      <span>
+                        {new Date(msg.created_at).toLocaleTimeString([], {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </span>
+                    </div>
+
+                    {/* 表情符號徽章 */}
+                    {msg.reaction && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleReact(msg, msg.reaction!);
+                        }}
+                        className={`absolute -bottom-2.5 ${
+                          isMine ? "left-2" : "right-2"
+                        } flex h-6 min-w-[24px] items-center justify-center rounded-full border border-zinc-700 bg-[#1c1c22] px-1.5 text-xs shadow-md`}
+                      >
+                        {msg.reaction}
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {/* IG 操作按鈕 */}
                 <div className="flex shrink-0 items-center gap-0.5 opacity-80 transition sm:opacity-0 sm:group-hover:opacity-100">
@@ -806,7 +1039,7 @@ export default function ChatWindow({
                       <CornerUpLeft className="h-3.5 w-3.5 text-zinc-400" />
                       回覆訊息
                     </button>
-                    {msg.content && (
+                    {msg.content && !isBuiltinSticker && (
                       <button
                         type="button"
                         onClick={() => handleCopy(msg)}
@@ -923,15 +1156,26 @@ export default function ChatWindow({
         </div>
       )}
 
+      {/* 內建動態貼圖 & 自訂 GIF 抽屜 */}
+      {showStickerPicker && (
+        <StickerPicker
+          userId={currentUser.id}
+          disabled={sending}
+          onSelectBuiltin={handleSendBuiltinSticker}
+          onSelectCustom={handleSendCustomSticker}
+          onClose={() => setShowStickerPicker(false)}
+        />
+      )}
+
       {/* 底部輸入列 */}
       <form
         onSubmit={handleSend}
-        className="flex items-center gap-2 border-t border-zinc-800/80 bg-[#121215]/90 px-3 py-2.5 backdrop-blur-xl"
+        className="flex items-center gap-1.5 border-t border-zinc-800/80 bg-[#121215]/90 px-3 py-2.5 backdrop-blur-xl"
       >
         <input
           ref={mediaInputRef}
           type="file"
-          accept="image/*,video/*"
+          accept="image/*,image/gif,image/webp,video/*"
           onChange={handleFilePick}
           className="hidden"
         />
@@ -966,10 +1210,27 @@ export default function ChatWindow({
           type="text"
           value={text}
           onChange={(e) => handleTextChange(e.target.value)}
-          placeholder={selectedFile ? "輸入附加說明（選填）..." : "傳送訊息..."}
+          onPaste={handleInputPaste}
+          placeholder={
+            selectedFile ? "輸入附加說明（選填）..." : "傳送訊息或鍵盤貼圖..."
+          }
           disabled={sending}
-          className="flex-1 rounded-full border border-zinc-800 bg-zinc-900/90 px-4 py-2 text-sm text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-indigo-500 disabled:opacity-50"
+          className="min-w-0 flex-1 rounded-full border border-zinc-800 bg-zinc-900/90 px-4 py-2 text-sm text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-indigo-500 disabled:opacity-50"
         />
+
+        <button
+          type="button"
+          onClick={() => setShowStickerPicker((prev) => !prev)}
+          disabled={sending}
+          className={`rounded-full p-2 transition disabled:opacity-40 ${
+            showStickerPicker
+              ? "bg-indigo-600/20 text-indigo-400"
+              : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+          }`}
+          title="開啟貼圖與 GIF 面板"
+        >
+          <Smile className="h-5 w-5" />
+        </button>
 
         <button
           type="submit"
