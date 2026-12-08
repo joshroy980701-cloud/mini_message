@@ -635,7 +635,7 @@ export default function Home() {
 
   if (loading) {
     return (
-      <div className="flex h-[100dvh] w-full items-center justify-center bg-[#09090b]">
+      <div className="box-border flex h-[100dvh] w-full max-w-[100vw] items-center justify-center overflow-hidden bg-[#09090b] px-4">
         <p className="text-sm text-zinc-500">Loading...</p>
       </div>
     );
@@ -643,7 +643,7 @@ export default function Home() {
 
   if (!currentUser || isAddingAccount) {
     return (
-      <div className="flex h-[100dvh] w-full flex-col items-center justify-center bg-[#09090b] px-4">
+      <div className="box-border flex h-[100dvh] w-full max-w-[100vw] flex-col items-center justify-center overflow-hidden bg-[#09090b] px-4">
         <div className="w-full max-w-sm rounded-3xl border border-zinc-800/90 bg-[#121216] p-7 shadow-2xl">
           {currentUser && isAddingAccount && (
             <button
@@ -674,14 +674,6 @@ export default function Home() {
           </div>
 
           <form onSubmit={handleAuth} className="space-y-4">
-            {isSignUp && (
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-zinc-400">
-                  顯示名稱
-                </label>
-                <input
-                  type="text"
-                <form onSubmit={handleAuth} className="space-y-4">
             {isSignUp && (
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-zinc-400">
@@ -802,367 +794,371 @@ export default function Home() {
       ];
 
   return (
-    <main className="relative flex h-[100dvh] w-full overflow-hidden bg-[#09090b] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
-      {/* 左側 IG 好友與搜尋面板 */}
-      <aside
-        className={`flex w-full flex-col border-r border-zinc-800/80 bg-[#111114] md:w-80 lg:w-96 ${
-          selectedUser ? "hidden md:flex" : "flex"
-        }`}
-      >
-        {/* 頂部個人資訊列：頭像左邊放置「設定按鈕」 */}
-        <div className="border-b border-zinc-800/80 px-3.5 py-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2.5">
-              {/* 頭像左側的設定按鈕 */}
-              <button
-                type="button"
-                onClick={() => setShowSettingsModal(true)}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-zinc-800 bg-zinc-900/90 text-zinc-300 transition hover:border-indigo-500/50 hover:bg-zinc-800 hover:text-white"
-                title={t.settingsTitle}
-              >
-                <Settings className="h-4 w-4" />
-              </button>
-
-              <input
-                ref={avatarInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleAvatarUpload}
-                className="hidden"
-              />
-
-              {/* 個人頭像（短按換照片，長按切換帳戶） */}
-              <button
-                type="button"
-                onPointerDown={handleAvatarPointerDown}
-                onPointerUp={clearLongPressTimer}
-                onPointerLeave={clearLongPressTimer}
-                onPointerCancel={clearLongPressTimer}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  clearLongPressTimer();
-                  setShowAccountSwitcher(true);
-                }}
-                onClick={handleAvatarClick}
-                disabled={uploadingAvatar}
-                className="group relative shrink-0 select-none rounded-full focus:outline-none"
-              >
-                <Avatar
-                  username={currentUser.username}
-                  avatarUrl={currentUser.avatar_url}
-                  size="md"
-                  ring
-                />
-                <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-[#111114] bg-indigo-500 text-white shadow">
-                  {uploadingAvatar ? (
-                    <Loader2 className="h-2.5 w-2.5 animate-spin" />
-                  ) : (
-                    <Camera className="h-2.5 w-2.5" />
-                  )}
-                </span>
-              </button>
-
-              <div className="min-w-0">
+    <main className="relative box-border flex h-[100dvh] w-full max-w-[100vw] overflow-hidden bg-[#09090b] pt-[max(0.25rem,env(safe-area-inset-top))] pb-[max(0.25rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] sm:px-3 sm:py-2">
+      <div className="flex h-full w-full min-w-0 overflow-hidden rounded-2xl border border-zinc-800/80 bg-[#0c0c0f] shadow-2xl">
+        {/* 左側 IG 好友與搜尋面板 */}
+        <aside
+          className={`flex min-w-0 w-full flex-col border-r border-zinc-800/80 bg-[#111114] md:w-80 lg:w-96 ${
+            selectedUser ? "hidden md:flex" : "flex"
+          }`}
+        >
+          {/* 頂部個人資訊列：頭像左邊放置「設定按鈕」 */}
+          <div className="border-b border-zinc-800/80 px-3.5 py-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2.5">
+                {/* 頭像左側的設定按鈕 */}
                 <button
                   type="button"
-                  onClick={() => setShowAccountSwitcher(true)}
-                  className="flex max-w-full items-center gap-1 text-left text-sm font-bold tracking-tight text-white transition hover:text-indigo-300"
+                  onClick={() => setShowSettingsModal(true)}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-zinc-800 bg-zinc-900/90 text-zinc-300 transition hover:border-indigo-500/50 hover:bg-zinc-800 hover:text-white"
+                  title={t.settingsTitle}
                 >
-                  <span className="truncate">{currentUser.username}</span>
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                  <Settings className="h-4 w-4" />
                 </button>
-                <p className="truncate text-[10px] text-zinc-500">
-                  {t.longPressHint}
-                </p>
+
+                <input
+                  ref={avatarInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleAvatarUpload}
+                  className="hidden"
+                />
+
+                {/* 個人頭像（短按換照片，長按切換帳戶） */}
+                <button
+                  type="button"
+                  onPointerDown={handleAvatarPointerDown}
+                  onPointerUp={clearLongPressTimer}
+                  onPointerLeave={clearLongPressTimer}
+                  onPointerCancel={clearLongPressTimer}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    clearLongPressTimer();
+                    setShowAccountSwitcher(true);
+                  }}
+                  onClick={handleAvatarClick}
+                  disabled={uploadingAvatar}
+                  className="group relative shrink-0 select-none rounded-full focus:outline-none"
+                >
+                  <Avatar
+                    username={currentUser.username}
+                    avatarUrl={currentUser.avatar_url}
+                    size="md"
+                    ring
+                  />
+                  <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-[#111114] bg-indigo-500 text-white shadow">
+                    {uploadingAvatar ? (
+                      <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                    ) : (
+                      <Camera className="h-2.5 w-2.5" />
+                    )}
+                  </span>
+                </button>
+
+                <div className="min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowAccountSwitcher(true)}
+                    className="flex max-w-full items-center gap-1 text-left text-sm font-bold tracking-tight text-white transition hover:text-indigo-300"
+                  >
+                    <span className="truncate">{currentUser.username}</span>
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                  </button>
+                  <p className="truncate text-[10px] text-zinc-500">
+                    {t.longPressHint}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-0.5">
+                {/* 一鍵全螢幕切換按鈕 */}
+                <button
+                  type="button"
+                  onClick={toggleFullscreen}
+                  className="rounded-full p-2 text-zinc-400 transition hover:bg-zinc-800 hover:text-indigo-300"
+                  title={isFullscreen ? "退出全螢幕" : "進入全螢幕"}
+                >
+                  {isFullscreen ? (
+                    <Minimize2 className="h-4 w-4" />
+                  ) : (
+                    <Maximize2 className="h-4 w-4" />
+                  )}
+                </button>
+                {installPrompt && (
+                  <button
+                    type="button"
+                    onClick={handleInstallClick}
+                    className="rounded-full p-2 text-indigo-400 transition hover:bg-zinc-800"
+                  >
+                    <Download className="h-4 w-4" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="rounded-full p-2 text-zinc-400 transition hover:bg-zinc-800 hover:text-rose-400"
+                >
+                  <LogOut className="h-4 w-4" />
+                </button>
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-0.5">
-              {/* 一鍵全螢幕切換按鈕 */}
-              <button
-                type="button"
-                onClick={toggleFullscreen}
-                className="rounded-full p-2 text-zinc-400 transition hover:bg-zinc-800 hover:text-indigo-300"
-                title={isFullscreen ? "退出全螢幕" : "進入全螢幕"}
-              >
-                {isFullscreen ? (
-                  <Minimize2 className="h-4 w-4" />
-                ) : (
-                  <Maximize2 className="h-4 w-4" />
-                )}
-              </button>
-              {installPrompt && (
-                <button
-                  type="button"
-                  onClick={handleInstallClick}
-                  className="rounded-full p-2 text-indigo-400 transition hover:bg-zinc-800"
-                >
-                  <Download className="h-4 w-4" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="rounded-full p-2 text-zinc-400 transition hover:bg-zinc-800 hover:text-rose-400"
-              >
-                <LogOut className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-
-          {avatarMessage && (
-            <p className="mt-2 rounded-lg bg-zinc-900 px-2.5 py-1 text-[11px] text-indigo-300">
-              {avatarMessage}
-            </p>
-          )}
-        </div>
-
-        {/* IG 搜尋名字加好友輸入框 */}
-        <div className="border-b border-zinc-800/60 p-3">
-          <div className="relative flex items-center">
-            <Search className="pointer-events-none absolute left-3 h-4 w-4 text-zinc-500" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={t.searchPlaceholder}
-              className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 py-2 pl-9 pr-8 text-base text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-indigo-500 sm:text-xs"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery("")}
-                className="absolute right-2.5 rounded-full p-0.5 text-zinc-500 hover:text-zinc-200"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
+            {avatarMessage && (
+              <p className="mt-2 rounded-lg bg-zinc-900 px-2.5 py-1 text-[11px] text-indigo-300">
+                {avatarMessage}
+              </p>
             )}
           </div>
-        </div>
 
-        <div className="flex-1 overflow-y-auto">
-          {searchQuery.trim() ? (
-            <div className="p-3">
-              <p className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                {t.searchResults}
-              </p>
-              {searching ? (
-                <p className="py-6 text-center text-xs text-zinc-500">...</p>
-              ) : searchResults.length === 0 ? (
-                <p className="py-6 text-center text-xs text-zinc-500">
-                  「{searchQuery.trim()}」— 0
-                </p>
-              ) : (
-                <div className="space-y-1.5">
-                  {searchResults.map((person) => {
-                    const relation = getRelationWith(person.id);
-                    const isFriend = relation?.status === "accepted";
-                    const isIncoming =
-                      relation?.status === "pending" &&
-                      relation.addressee_id === currentUser.id;
-                    const isOutgoing =
-                      relation?.status === "pending" &&
-                      relation.requester_id === currentUser.id;
-
-                    return (
-                      <div
-                        key={person.id}
-                        className="flex items-center justify-between rounded-2xl border border-zinc-800/70 bg-zinc-900/50 px-3 py-2.5"
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <Avatar
-                            username={person.username}
-                            avatarUrl={person.avatar_url}
-                            size="sm"
-                          />
-                          <p className="truncate text-sm font-medium text-zinc-100">
-                            {person.username}
-                          </p>
-                        </div>
-
-                        {isFriend ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedUserId(person.id);
-                              setSearchQuery("");
-                            }}
-                            className="rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
-                          >
-                            {t.messageBtn}
-                          </button>
-                        ) : isIncoming && relation ? (
-                          <button
-                            type="button"
-                            onClick={() => handleAcceptRequest(relation.id)}
-                            className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
-                          >
-                            {t.acceptBtn}
-                          </button>
-                        ) : isOutgoing && relation ? (
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveFriendship(relation.id)}
-                            className="rounded-lg border border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-400 hover:border-rose-500/60 hover:text-rose-300"
-                          >
-                            {t.sentBtn}
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleSendFriendRequest(person.id)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-indigo-500 to-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110"
-                          >
-                            <UserPlus className="h-3.5 w-3.5" />
-                            {t.addFriendBtn}
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+          {/* IG 搜尋名字加好友輸入框 */}
+          <div className="border-b border-zinc-800/60 p-3">
+            <div className="relative flex items-center">
+              <Search className="pointer-events-none absolute left-3 h-4 w-4 text-zinc-500" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={t.searchPlaceholder}
+                className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 py-2 pl-9 pr-8 text-base text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-indigo-500 sm:text-xs"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  className="absolute right-2.5 rounded-full p-0.5 text-zinc-500 hover:text-zinc-200"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
               )}
             </div>
-          ) : (
-            <>
-              {incomingRequests.length > 0 && (
-                <div className="border-b border-zinc-800/80 bg-indigo-950/15 p-3">
-                  <div className="mb-2 flex items-center justify-between px-1">
-                    <span className="text-[11px] font-semibold text-indigo-400">
-                      {t.friendRequests}（{incomingRequests.length}）
-                    </span>
-                  </div>
-                  <div className="space-y-2">
-                    {incomingRequests.map((req) => {
-                      const sender = incomingProfiles[req.requester_id];
-                      if (!sender) return null;
+          </div>
+
+          <div className="flex-1 overflow-y-auto">
+            {searchQuery.trim() ? (
+              <div className="p-3">
+                <p className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                  {t.searchResults}
+                </p>
+                {searching ? (
+                  <p className="py-6 text-center text-xs text-zinc-500">...</p>
+                ) : searchResults.length === 0 ? (
+                  <p className="py-6 text-center text-xs text-zinc-500">
+                    「{searchQuery.trim()}」— 0
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {searchResults.map((person) => {
+                      const relation = getRelationWith(person.id);
+                      const isFriend = relation?.status === "accepted";
+                      const isIncoming =
+                        relation?.status === "pending" &&
+                        relation.addressee_id === currentUser.id;
+                      const isOutgoing =
+                        relation?.status === "pending" &&
+                        relation.requester_id === currentUser.id;
+
                       return (
                         <div
-                          key={req.id}
-                          className="flex items-center justify-between rounded-2xl border border-indigo-500/20 bg-zinc-900/80 px-3 py-2"
+                          key={person.id}
+                          className="flex items-center justify-between rounded-2xl border border-zinc-800/70 bg-zinc-900/50 px-3 py-2.5"
                         >
                           <div className="flex min-w-0 items-center gap-2.5">
                             <Avatar
-                              username={sender.username}
-                              avatarUrl={sender.avatar_url}
+                              username={person.username}
+                              avatarUrl={person.avatar_url}
                               size="sm"
                             />
-                            <p className="truncate text-xs font-semibold text-zinc-100">
-                              {sender.username}
+                            <p className="truncate text-sm font-medium text-zinc-100">
+                              {person.username}
                             </p>
                           </div>
-                          <div className="flex items-center gap-1.5">
+
+                          {isFriend ? (
                             <button
                               type="button"
-                              onClick={() => handleAcceptRequest(req.id)}
-                              className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-500"
+                              onClick={() => {
+                                setSelectedUserId(person.id);
+                                setSearchQuery("");
+                              }}
+                              className="rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
                             >
-                              <Check className="h-3 w-3" />
+                              {t.messageBtn}
+                            </button>
+                          ) : isIncoming && relation ? (
+                            <button
+                              type="button"
+                              onClick={() => handleAcceptRequest(relation.id)}
+                              className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+                            >
                               {t.acceptBtn}
                             </button>
+                          ) : isOutgoing && relation ? (
                             <button
                               type="button"
-                              onClick={() => handleRemoveFriendship(req.id)}
-                              className="rounded-lg bg-zinc-800 p-1 text-zinc-400 hover:text-rose-300"
+                              onClick={() =>
+                                handleRemoveFriendship(relation.id)
+                              }
+                              className="rounded-lg border border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-400 hover:border-rose-500/60 hover:text-rose-300"
                             >
-                              <X className="h-3.5 w-3.5" />
+                              {t.sentBtn}
                             </button>
-                          </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleSendFriendRequest(person.id)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-indigo-500 to-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110"
+                            >
+                              <UserPlus className="h-3.5 w-3.5" />
+                              {t.addFriendBtn}
+                            </button>
+                          )}
                         </div>
                       );
                     })}
                   </div>
-                </div>
-              )}
-
-              <div className="p-2">
-                <div className="mb-1 flex items-center justify-between px-2 py-1.5">
-                  <span className="text-xs font-semibold text-zinc-400">
-                    {t.messagesHeader}（{friends.length} {t.friendsUnit}）
-                  </span>
-                </div>
-
-                {friends.length === 0 ? (
-                  <div className="px-4 py-10 text-center">
-                    <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-zinc-900 text-zinc-500">
-                      <Users className="h-6 w-6" />
-                    </div>
-                    <p className="text-sm font-medium text-zinc-300">
-                      {t.noFriendsTitle}
-                    </p>
-                    <p className="mt-1 text-xs leading-relaxed text-zinc-500">
-                      {t.noFriendsDesc}
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-1">
-                    {friends.map((friend) => (
-                      <button
-                        key={friend.id}
-                        type="button"
-                        onClick={() => setSelectedUserId(friend.id)}
-                        className={`flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left transition ${
-                          selectedUser?.id === friend.id
-                            ? "bg-zinc-800/90"
-                            : "hover:bg-zinc-900/90"
-                        }`}
-                      >
-                        <Avatar
-                          username={friend.username}
-                          avatarUrl={friend.avatar_url}
-                          size="md"
-                          ring
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <p className="truncate text-sm font-semibold text-zinc-100">
-                              {friend.username}
-                            </p>
-                            <UserCheck className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
-                          </div>
-                          <p className="truncate text-xs text-zinc-500">
-                            {t.chatSubHint}
-                          </p>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
                 )}
               </div>
-            </>
-          )}
-        </div>
-      </aside>
+            ) : (
+              <>
+                {incomingRequests.length > 0 && (
+                  <div className="border-b border-zinc-800/80 bg-indigo-950/15 p-3">
+                    <div className="mb-2 flex items-center justify-between px-1">
+                      <span className="text-[11px] font-semibold text-indigo-400">
+                        {t.friendRequests}（{incomingRequests.length}）
+                      </span>
+                    </div>
+                    <div className="space-y-2">
+                      {incomingRequests.map((req) => {
+                        const sender = incomingProfiles[req.requester_id];
+                        if (!sender) return null;
+                        return (
+                          <div
+                            key={req.id}
+                            className="flex items-center justify-between rounded-2xl border border-indigo-500/20 bg-zinc-900/80 px-3 py-2"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <Avatar
+                                username={sender.username}
+                                avatarUrl={sender.avatar_url}
+                                size="sm"
+                              />
+                              <p className="truncate text-xs font-semibold text-zinc-100">
+                                {sender.username}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleAcceptRequest(req.id)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-500"
+                              >
+                                <Check className="h-3 w-3" />
+                                {t.acceptBtn}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveFriendship(req.id)}
+                                className="rounded-lg bg-zinc-800 p-1 text-zinc-400 hover:text-rose-300"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
-      {/* 右側全螢幕聊天視窗區 */}
-      <section
-        className={`h-full flex-1 ${
-          selectedUser
-            ? "block"
-            : "hidden md:flex md:items-center md:justify-center"
-        }`}
-      >
-        {selectedUser ? (
-          <ChatWindow
-            key={`${currentUser.id}-${selectedUser.id}`}
-            currentUser={currentUser}
-            receiver={selectedUser}
-            friends={friends}
-            settings={settings}
-            onBack={() => setSelectedUserId(null)}
-          />
-        ) : (
-          <div className="text-center">
-            <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-full border border-zinc-800 bg-zinc-900/60 text-indigo-400">
-              <MessageCircle className="h-8 w-8" />
-            </div>
-            <p className="text-base font-semibold text-zinc-200">
-              {t.yourMessagesTitle}
-            </p>
-            <p className="mt-1 text-xs text-zinc-500">{t.yourMessagesDesc}</p>
+                <div className="p-2">
+                  <div className="mb-1 flex items-center justify-between px-2 py-1.5">
+                    <span className="text-xs font-semibold text-zinc-400">
+                      {t.messagesHeader}（{friends.length} {t.friendsUnit}）
+                    </span>
+                  </div>
+
+                  {friends.length === 0 ? (
+                    <div className="px-4 py-10 text-center">
+                      <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-zinc-900 text-zinc-500">
+                        <Users className="h-6 w-6" />
+                      </div>
+                      <p className="text-sm font-medium text-zinc-300">
+                        {t.noFriendsTitle}
+                      </p>
+                      <p className="mt-1 text-xs leading-relaxed text-zinc-500">
+                        {t.noFriendsDesc}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      {friends.map((friend) => (
+                        <button
+                          key={friend.id}
+                          type="button"
+                          onClick={() => setSelectedUserId(friend.id)}
+                          className={`flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left transition ${
+                            selectedUser?.id === friend.id
+                              ? "bg-zinc-800/90"
+                              : "hover:bg-zinc-900/90"
+                          }`}
+                        >
+                          <Avatar
+                            username={friend.username}
+                            avatarUrl={friend.avatar_url}
+                            size="md"
+                            ring
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <p className="truncate text-sm font-semibold text-zinc-100">
+                                {friend.username}
+                              </p>
+                              <UserCheck className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
+                            </div>
+                            <p className="truncate text-xs text-zinc-500">
+                              {t.chatSubHint}
+                            </p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
           </div>
-        )}
-      </section>
+        </aside>
+
+        {/* 右側全螢幕聊天視窗區 */}
+        <section
+          className={`h-full min-w-0 flex-1 overflow-hidden ${
+            selectedUser
+              ? "flex flex-col"
+              : "hidden md:flex md:items-center md:justify-center"
+          }`}
+        >
+          {selectedUser ? (
+            <ChatWindow
+              key={`${currentUser.id}-${selectedUser.id}`}
+              currentUser={currentUser}
+              receiver={selectedUser}
+              friends={friends}
+              settings={settings}
+              onBack={() => setSelectedUserId(null)}
+            />
+          ) : (
+            <div className="text-center">
+              <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-full border border-zinc-800 bg-zinc-900/60 text-indigo-400">
+                <MessageCircle className="h-8 w-8" />
+              </div>
+              <p className="text-base font-semibold text-zinc-200">
+                {t.yourMessagesTitle}
+              </p>
+              <p className="mt-1 text-xs text-zinc-500">{t.yourMessagesDesc}</p>
+            </div>
+          )}
+        </section>
+      </div>
 
       {/* 應用程式設定彈窗 */}
       {showSettingsModal && (
@@ -1496,4 +1492,4 @@ export default function Home() {
       )}
     </main>
   );
-            }
+}
