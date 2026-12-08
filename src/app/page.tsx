@@ -2,16 +2,29 @@
 
 import { useEffect, useState } from "react";
 import type { User } from "@supabase/supabase-js";
-import { LogOut, MessageCircle, RefreshCw, UserPlus } from "lucide-react";
+import {
+  Download,
+  LogOut,
+  MessageCircle,
+  RefreshCw,
+  UserPlus,
+} from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { Profile } from "@/types/chat";
 import ChatWindow from "@/components/ChatWindow";
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+}
 
 export default function Home() {
   const [currentUser, setCurrentUser] = useState<Profile | null>(null);
   const [contacts, setContacts] = useState<Profile[]>([]);
   const [selectedUser, setSelectedUser] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [installPrompt, setInstallPrompt] =
+    useState<BeforeInstallPromptEvent | null>(null);
 
   const [isSignUp, setIsSignUp] = useState(false);
   const [email, setEmail] = useState("");
@@ -19,6 +32,24 @@ export default function Home() {
   const [username, setUsername] = useState("");
   const [authError, setAuthError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener("beforeinstallprompt", handler);
+    return () => window.removeEventListener("beforeinstallprompt", handler);
+  }, []);
+
+  const handleInstallClick = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    const result = await installPrompt.userChoice;
+    if (result.outcome === "accepted") {
+      setInstallPrompt(null);
+    }
+  };
 
   const loadUserAndContacts = async (user: User) => {
     const { data: existing, error: selectError } = await supabase
@@ -228,13 +259,20 @@ export default function Home() {
               disabled={submitting}
               className="w-full rounded-xl bg-blue-500 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-600 disabled:opacity-50"
             >
-              {submitting
-                ? "處理中..."
-                : isSignUp
-                ? "註冊並登入"
-                : "登入"}
+              {submitting ? "處理中..." : isSignUp ? "註冊並登入" : "登入"}
             </button>
           </form>
+
+          {installPrompt && (
+            <button
+              type="button"
+              onClick={handleInstallClick}
+              className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 py-2 text-xs font-medium text-blue-600 hover:bg-blue-100"
+            >
+              <Download className="h-3.5 w-3.5" />
+              下載安裝到桌面／主畫面
+            </button>
+          )}
 
           <div className="mt-5 text-center">
             <button
@@ -269,6 +307,16 @@ export default function Home() {
             </p>
           </div>
           <div className="flex items-center gap-1">
+            {installPrompt && (
+              <button
+                type="button"
+                onClick={handleInstallClick}
+                className="rounded-full p-2 text-blue-600 hover:bg-blue-50"
+                title="安裝到桌面"
+              >
+                <Download className="h-4 w-4" />
+              </button>
+            )}
             <button
               type="button"
               onClick={handleRefreshContacts}
