@@ -284,6 +284,7 @@ export default function ChatWindow({
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const textInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const mediaInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const wallpaperInputRef = useRef<HTMLInputElement | null>(null);
@@ -669,7 +670,9 @@ export default function ChatWindow({
         return prev;
       }
       if (validFiles.length > remainingSlots) {
-        setUploadError(`單次最多 ${MAX_BATCH_IMAGES} 個檔案，已選取前 ${remainingSlots} 個`);
+        setUploadError(
+          `單次最多 ${MAX_BATCH_IMAGES} 個檔案，已選取前 ${remainingSlots} 個`
+        );
       }
       const accepted = validFiles.slice(0, remainingSlots).map((file) => {
         const isImage = file.type.startsWith("image/");
@@ -848,7 +851,6 @@ export default function ChatWindow({
     e.preventDefault();
     setShowStickerPicker(false);
 
-    // 若一次貼上多張圖片，或目前已有待傳圖片，直接加入多圖預覽列
     if (files.length > 1 || pendingAttachments.length > 0) {
       addFilesToQueue(files);
       return;
@@ -977,7 +979,7 @@ export default function ChatWindow({
 
         let usedCaptionAndReply = false;
 
-        // 1. 處理圖片：2 張以上合併為 IG 拼貼多圖訊息；1 張則維持標準單圖訊息
+        // 1. 圖片：2 張以上合併為 IG 拼貼多圖訊息；1 張則維持單圖訊息
         if (imageUploads.length >= 2) {
           const totalSize = imageUploads.reduce((acc, cur) => acc + cur.size, 0);
           const { data: inserted, error: insertErr } = await supabase
@@ -1034,7 +1036,7 @@ export default function ChatWindow({
           usedCaptionAndReply = true;
         }
 
-        // 2. 處理影片或其他檔案
+        // 2. 影片或其他檔案
         for (const other of otherUploads) {
           const { data: inserted, error: insertErr } = await supabase
             .from("messages")
@@ -1659,7 +1661,9 @@ export default function ChatWindow({
               }`}
             />
             <div
-              style={{ backgroundColor: `rgba(9, 9, 11, ${wallpaper.dimOpacity})` }}
+              style={{
+                backgroundColor: `rgba(9, 9, 11, ${wallpaper.dimOpacity})`,
+              }}
               className="absolute inset-0 transition-colors duration-200"
             />
           </>
@@ -2106,7 +2110,8 @@ export default function ChatWindow({
         <div className="relative z-10 border-t border-white/10 bg-[#121217]/90 px-3 py-2.5 backdrop-blur-xl sm:px-4">
           <div className="mb-1.5 flex items-center justify-between">
             <span className="text-[11px] font-medium text-zinc-300">
-              已選取 {pendingAttachments.length} 個項目（最多 {MAX_BATCH_IMAGES} 個）
+              已選取 {pendingAttachments.length} 個項目（最多 {MAX_BATCH_IMAGES}{" "}
+              個）
             </span>
             <button
               type="button"
@@ -2178,8 +2183,18 @@ export default function ChatWindow({
       {/* IG 膠囊型底部輸入列 */}
       <form
         onSubmit={handleSend}
-        className="relative z-10 w-full min-w-0 bg-gradient-to-t from-black/70 via-black/40 to-transparent px-2.5 py-2.5 sm:px-3.5"
+        className="relative z-10 w-full min-w-0 bg-gradient-to-t from-black/70 via-black/40 to-transparent px-2 py-2.5 sm:px-3.5"
       >
+        {/* 1. 直接開啟手機相機拍照 */}
+        <input
+          ref={cameraInputRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          onChange={handleFilePick}
+          className="hidden"
+        />
+        {/* 2. 開啟相簿多選圖片／GIF／影片 */}
         <input
           ref={mediaInputRef}
           type="file"
@@ -2188,22 +2203,24 @@ export default function ChatWindow({
           onChange={handleFilePick}
           className="hidden"
         />
+        {/* 3. 直接開啟手機 Files（檔案）並支援多選 */}
         <input
           ref={fileInputRef}
           type="file"
           multiple
+          accept="application/*,text/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.rar,.7z,.pages,.numbers,.key"
           onChange={handleFilePick}
           className="hidden"
         />
 
-        <div className="flex w-full min-w-0 items-center gap-1.5 rounded-full border border-white/15 bg-[#18181f]/90 px-2 py-1.5 shadow-xl backdrop-blur-xl">
-          {/* 左側 IG 漸層相簿／多圖按鈕 */}
+        <div className="flex w-full min-w-0 items-center gap-1 rounded-full border border-white/15 bg-[#18181f]/90 px-2 py-1.5 shadow-xl backdrop-blur-xl sm:gap-1.5">
+          {/* 左下角：直接開啟相機拍照 */}
           <button
             type="button"
-            onClick={() => mediaInputRef.current?.click()}
+            onClick={() => cameraInputRef.current?.click()}
             disabled={sending}
             className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr ${activePreset.outgoingBubble} text-white shadow transition hover:brightness-110 disabled:opacity-40`}
-            title="選擇單張或多張相片"
+            title="開啟相機拍照"
           >
             <Camera className="h-4 w-4" />
           </button>
@@ -2220,15 +2237,27 @@ export default function ChatWindow({
                 : t.inputPlaceholder
             }
             disabled={sending}
-            className="min-w-0 flex-1 bg-transparent px-2 py-1 text-base text-white placeholder-zinc-400 outline-none disabled:opacity-50 sm:text-sm"
+            className="min-w-0 flex-1 bg-transparent px-1.5 py-1 text-base text-white placeholder-zinc-400 outline-none disabled:opacity-50 sm:px-2 sm:text-sm"
           />
 
+          {/* 右下角檔案圖示左邊：相簿多選圖片按鈕 */}
+          <button
+            type="button"
+            onClick={() => mediaInputRef.current?.click()}
+            disabled={sending}
+            className="shrink-0 rounded-full p-1.5 text-zinc-300 transition hover:bg-white/10 hover:text-white disabled:opacity-40"
+            title="選擇單張或多張圖片"
+          >
+            <ImageIcon className="h-4 w-4" />
+          </button>
+
+          {/* 右下角：直接開啟手機 Files（檔案）多選 */}
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={sending}
             className="shrink-0 rounded-full p-1.5 text-zinc-300 transition hover:bg-white/10 hover:text-white disabled:opacity-40"
-            title="附加檔案"
+            title="開啟手機檔案（支援多選）"
           >
             <Paperclip className="h-4 w-4" />
           </button>
@@ -2251,7 +2280,7 @@ export default function ChatWindow({
             <button
               type="submit"
               disabled={sending}
-              className={`flex h-8 shrink-0 items-center justify-center gap-1 rounded-full bg-gradient-to-r ${activePreset.outgoingBubble} px-3.5 text-xs font-semibold text-white shadow transition hover:brightness-110 disabled:opacity-40`}
+              className={`flex h-8 shrink-0 items-center justify-center gap-1 rounded-full bg-gradient-to-r ${activePreset.outgoingBubble} px-3 text-xs font-semibold text-white shadow transition hover:brightness-110 disabled:opacity-40 sm:px-3.5`}
             >
               {sending ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
