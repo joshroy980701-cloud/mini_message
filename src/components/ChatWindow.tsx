@@ -1089,7 +1089,7 @@ export default function ChatWindow({
   };
 
   return (
-    <div className="relative flex h-full w-full flex-col bg-[#09090b]">
+    <div className="relative flex h-full w-full min-w-0 flex-col overflow-hidden bg-[#09090b]">
       {/* 心情拉炮漂浮特效 */}
       {confettiEmojis.length > 0 && (
         <div className="pointer-events-none fixed inset-0 z-50 overflow-hidden">
@@ -1116,12 +1116,12 @@ export default function ChatWindow({
       )}
 
       {/* 頂部毛玻璃導覽列 */}
-      <header className="flex items-center justify-between border-b border-zinc-800/80 bg-[#121215]/85 px-4 py-3 backdrop-blur-xl">
-        <div className="flex items-center gap-3">
+      <header className="flex min-w-0 items-center justify-between border-b border-zinc-800/80 bg-[#121215]/85 px-3 py-3 backdrop-blur-xl sm:px-4">
+        <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
           <button
             type="button"
             onClick={onBack}
-            className="rounded-full p-1.5 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100 md:hidden"
+            className="shrink-0 rounded-full p-1.5 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100 md:hidden"
           >
             <ArrowLeft className="h-5 w-5" />
           </button>
@@ -1131,16 +1131,18 @@ export default function ChatWindow({
             size="md"
             ring
           />
-          <div>
-            <h2 className="text-sm font-semibold tracking-wide text-zinc-100">
+          <div className="min-w-0">
+            <h2 className="truncate text-sm font-semibold tracking-wide text-zinc-100">
               {receiver.username}
             </h2>
             {isPeerTyping ? (
-              <p className="animate-pulse text-[11px] font-medium text-indigo-400">
+              <p className="animate-pulse truncate text-[11px] font-medium text-indigo-400">
                 {t.typingStatus}
               </p>
             ) : (
-              <p className="text-[11px] text-emerald-400/90">{t.chatSubHint}</p>
+              <p className="truncate text-[11px] text-emerald-400/90">
+                {t.chatSubHint}
+              </p>
             )}
           </div>
         </div>
@@ -1148,7 +1150,7 @@ export default function ChatWindow({
 
       {/* 已置頂訊息橫幅 */}
       {pinnedMessage && (
-        <div className="flex items-center justify-between border-b border-zinc-800/80 bg-[#141418] px-4 py-2 text-xs">
+        <div className="flex min-w-0 items-center justify-between border-b border-zinc-800/80 bg-[#141418] px-3 py-2 text-xs sm:px-4">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <Pin className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
             <div className="min-w-0 flex-1">
@@ -1163,7 +1165,7 @@ export default function ChatWindow({
           <button
             type="button"
             onClick={() => handleTogglePin(pinnedMessage)}
-            className="rounded-full p-1 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
+            className="shrink-0 rounded-full p-1 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
             title={t.menuUnpin}
           >
             <X className="h-3.5 w-3.5" />
@@ -1172,9 +1174,9 @@ export default function ChatWindow({
       )}
 
       {/* 訊息捲動區 */}
-      <div className="flex-1 space-y-3.5 overflow-x-hidden overflow-y-auto px-4 py-4">
+      <div className="min-w-0 flex-1 space-y-3.5 overflow-x-hidden overflow-y-auto px-3 py-4 sm:px-4">
         {visibleMessages.length === 0 && (
-          <div className="flex h-full flex-col items-center justify-center text-center text-zinc-500">
+          <div className="flex h-full flex-col items-center justify-center px-2 text-center text-zinc-500">
             <div className="mb-3">
               <Avatar
                 username={receiver.username}
@@ -1243,7 +1245,7 @@ export default function ChatWindow({
               onTouchMove={(e) => handleSwipeTouchMove(msg, e)}
               onTouchEnd={() => handleSwipeTouchEnd(msg)}
               onTouchCancel={() => handleSwipeTouchEnd(msg)}
-              className="relative flex w-full flex-col"
+              className="relative flex w-full min-w-0 flex-col"
             >
               {/* 左滑回覆浮現指示圖示 */}
               {isBeingSwiped && currentOffset < -6 && (
@@ -1269,7 +1271,7 @@ export default function ChatWindow({
                 style={{
                   transform: `translateX(${currentOffset}px)`,
                 }}
-                className={`group relative flex flex-col ${
+                className={`group relative flex min-w-0 flex-col ${
                   isMine ? "items-end" : "items-start"
                 } ${
                   isBeingSwiped
@@ -1288,7 +1290,7 @@ export default function ChatWindow({
                 )}
 
                 <div
-                  className={`flex max-w-[82%] items-center gap-1.5 ${
+                  className={`flex max-w-[84%] items-center gap-1.5 ${
                     isMine ? "flex-row-reverse" : "flex-row"
                   }`}
                 >
@@ -1306,7 +1308,7 @@ export default function ChatWindow({
                     onDoubleClick={() =>
                       triggerReactionWithConfetti(msg, "❤️")
                     }
-                    className="relative cursor-pointer select-none"
+                    className="relative min-w-0 cursor-pointer select-none"
                   >
                     {renderMessageContentBody(msg, isMine)}
 
@@ -1397,13 +1399,13 @@ export default function ChatWindow({
       </div>
 
       {uploadError && (
-        <div className="border-t border-rose-900/60 bg-rose-950/60 px-4 py-2 text-xs text-rose-300">
+        <div className="border-t border-rose-900/60 bg-rose-950/60 px-3 py-2 text-xs text-rose-300 sm:px-4">
           {uploadError}
         </div>
       )}
 
       {replyTarget && (
-        <div className="flex items-center justify-between border-t border-zinc-800 bg-[#121216] px-4 py-2 text-xs">
+        <div className="flex min-w-0 items-center justify-between border-t border-zinc-800 bg-[#121216] px-3 py-2 text-xs sm:px-4">
           <div className="min-w-0 flex-1 border-l-2 border-indigo-500 pl-2.5">
             <p className="font-medium text-indigo-400">
               {t.replyingTo}{" "}
@@ -1418,7 +1420,7 @@ export default function ChatWindow({
           <button
             type="button"
             onClick={() => setReplyTarget(null)}
-            className="rounded-full p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+            className="shrink-0 rounded-full p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
           >
             <X className="h-4 w-4" />
           </button>
@@ -1426,15 +1428,15 @@ export default function ChatWindow({
       )}
 
       {selectedFile && (
-        <div className="flex items-center gap-3 border-t border-zinc-800 bg-[#121216] px-4 py-2.5">
+        <div className="flex min-w-0 items-center gap-3 border-t border-zinc-800 bg-[#121216] px-3 py-2.5 sm:px-4">
           {previewUrl && selectedFile.type.startsWith("image/") ? (
             <img
               src={previewUrl}
               alt="Preview"
-              className="h-12 w-12 rounded-xl object-cover ring-1 ring-zinc-700"
+              className="h-12 w-12 shrink-0 rounded-xl object-cover ring-1 ring-zinc-700"
             />
           ) : (
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-400 ring-1 ring-indigo-500/30">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-400 ring-1 ring-indigo-500/30">
               <FileText className="h-6 w-6" />
             </div>
           )}
@@ -1449,7 +1451,7 @@ export default function ChatWindow({
           <button
             type="button"
             onClick={clearSelectedFile}
-            className="rounded-full p-1 text-zinc-400 hover:bg-zinc-800"
+            className="shrink-0 rounded-full p-1 text-zinc-400 hover:bg-zinc-800"
           >
             <X className="h-4 w-4" />
           </button>
@@ -1469,7 +1471,7 @@ export default function ChatWindow({
       {/* 底部輸入列 */}
       <form
         onSubmit={handleSend}
-        className="flex items-center gap-1.5 border-t border-zinc-800/80 bg-[#121215]/90 px-3 py-2.5 backdrop-blur-xl"
+        className="flex w-full min-w-0 items-center gap-1 border-t border-zinc-800/80 bg-[#121215]/90 px-2.5 py-2.5 backdrop-blur-xl sm:gap-1.5 sm:px-3"
       >
         <input
           ref={mediaInputRef}
@@ -1489,7 +1491,7 @@ export default function ChatWindow({
           type="button"
           onClick={() => mediaInputRef.current?.click()}
           disabled={sending}
-          className="rounded-full p-2 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-40"
+          className="shrink-0 rounded-full p-1.5 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-40 sm:p-2"
         >
           <ImageIcon className="h-5 w-5" />
         </button>
@@ -1498,7 +1500,7 @@ export default function ChatWindow({
           type="button"
           onClick={() => fileInputRef.current?.click()}
           disabled={sending}
-          className="rounded-full p-2 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-40"
+          className="shrink-0 rounded-full p-1.5 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-40 sm:p-2"
         >
           <Paperclip className="h-5 w-5" />
         </button>
@@ -1511,14 +1513,14 @@ export default function ChatWindow({
           onPaste={handleInputPaste}
           placeholder={selectedFile ? t.captionPlaceholder : t.inputPlaceholder}
           disabled={sending}
-          className="min-w-0 flex-1 rounded-full border border-zinc-800 bg-zinc-900/90 px-4 py-2 text-base text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-indigo-500 disabled:opacity-50 sm:text-sm"
+          className="min-w-0 flex-1 rounded-full border border-zinc-800 bg-zinc-900/90 px-3.5 py-2 text-base text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-indigo-500 disabled:opacity-50 sm:px-4 sm:text-sm"
         />
 
         <button
           type="button"
           onClick={() => setShowStickerPicker((prev) => !prev)}
           disabled={sending}
-          className={`rounded-full p-2 transition disabled:opacity-40 ${
+          className={`shrink-0 rounded-full p-1.5 transition disabled:opacity-40 sm:p-2 ${
             showStickerPicker
               ? "bg-indigo-600/20 text-indigo-400"
               : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
@@ -1530,7 +1532,7 @@ export default function ChatWindow({
         <button
           type="submit"
           disabled={sending || (!text.trim() && !selectedFile)}
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-indigo-500 to-violet-600 text-white shadow-md shadow-indigo-950/50 transition hover:brightness-110 disabled:opacity-35"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-indigo-500 to-violet-600 text-white shadow-md shadow-indigo-950/50 transition hover:brightness-110 disabled:opacity-35 sm:h-10 sm:w-10"
         >
           {sending ? (
             <Loader2 className="h-4 w-4 animate-spin" />
