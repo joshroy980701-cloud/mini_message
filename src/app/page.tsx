@@ -53,6 +53,7 @@ import {
   registerNotificationSW,
   requestMobileNotificationPermission,
   sendMobileSystemNotification,
+  syncBackgroundPushSubscription,
 } from "@/lib/notifications";
 import { UI_TEXT } from "@/lib/i18n";
 import { Friendship, Message, Profile } from "@/types/chat";
@@ -142,6 +143,7 @@ export default function Home() {
       permission: "unsupported",
       isIOS: false,
       isStandalone: false,
+      pushSubscribed: false,
     });
 
   const [friends, setFriends] = useState<Profile[]>([]);
@@ -149,6 +151,9 @@ export default function Home() {
   const [incomingProfiles, setIncomingProfiles] = useState<
     Record<string, Profile>
   >({});
+  const [onlineUserIds, setOnlineUserIds] = useState<Record<string, boolean>>(
+    {}
+  );
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [installPrompt, setInstallPrompt] =
@@ -302,7 +307,10 @@ export default function Home() {
   };
 
   const handleEnableMobileNotifications = async () => {
-    const result = await requestMobileNotificationPermission();
+    const result = await requestMobileNotificationPermission(currentUser?.id);
+    if (result === "granted" && currentUser?.id) {
+      await syncBackgroundPushSubscription(currentUser.id);
+    }
     const updatedStatus = getMobileNotificationStatus();
     setMobileNotifStatus(updatedStatus);
 
@@ -314,7 +322,7 @@ export default function Home() {
 
       await sendMobileSystemNotification({
         title: "Mini Message",
-        body: "手機系統通知已開啟！收到新訊息時將即時通知你。",
+        body: "手機系統通知與背景推播已開啟！關閉軟體也能即時收到通知。",
         tag: "mini-message-enabled",
       });
     }
@@ -327,12 +335,15 @@ export default function Home() {
     saveAppSettings(next);
 
     if (patch.notificationsEnabled) {
-      const result = await requestMobileNotificationPermission();
+      const result = await requestMobileNotificationPermission(currentUser?.id);
+      if (result === "granted" && currentUser?.id) {
+        await syncBackgroundPushSubscription(currentUser.id);
+      }
       setMobileNotifStatus(getMobileNotificationStatus());
       if (result === "granted") {
         await sendMobileSystemNotification({
           title: "Mini Message",
-          body: "手機系統通知已開啟",
+          body: "手機系統通知與背景推播已開啟",
           tag: "mini-message-toggle",
         });
       }
@@ -350,9 +361,12 @@ export default function Home() {
   const handleSendTestNotification = async () => {
     let currentPerm = mobileNotifStatus.permission;
     if (currentPerm === "default") {
-      currentPerm = await requestMobileNotificationPermission();
-      setMobileNotifStatus(getMobileNotificationStatus());
+      currentPerm = await requestMobileNotificationPermission(currentUser?.id);
     }
+    if (currentPerm === "granted" && currentUser?.id) {
+      await syncBackgroundPushSubscription(currentUser.id);
+    }
+    setMobileNotifStatus(getMobileNotificationStatus());
 
     if (settings.soundEnabled) {
       playMessageChime();
@@ -360,7 +374,7 @@ export default function Home() {
 
     const sentSystem = await sendMobileSystemNotification({
       title: "Mini Message",
-      body: "手機系統通知測試成功！點擊通知可直接回到聊天室。",
+      body: "手機系統通知測試成功！背景推播已同步綁定此裝置。",
       tag: `test-${Date.now()}`,
       senderId: selectedUserId || undefined,
       icon: currentUser?.avatar_url || undefined,
@@ -539,6 +553,18 @@ export default function Home() {
         const typedProfile = profile as Profile;
         setCurrentUser(typedProfile);
 
+        // 登入成功後自動同步手機背景推播訂閱（確保關閉軟體仍可接收通知）
+        if (
+          typeof window !== "undefined" &&
+          "Notification" in window &&
+          Notification.permission === "granted" &&
+          settingsRef.current.notificationsEnabled
+        ) {
+          syncBackgroundPushSubscription(typedProfile.id).then(() => {
+            setMobileNotifStatus(getMobileNotificationStatus());
+          });
+        }
+
         const activeSession =
           session || (await supabase.auth.getSession()).data.session;
         if (activeSession?.access_token && activeSession?.refresh_token) {
@@ -579,6 +605,7 @@ export default function Home() {
         setCurrentUser(null);
         setFriends([]);
         setFriendships([]);
+        setOnlineUserIds({});
         setUnreadByFriend({});
         setLastMessageByFriend({});
         setSelectedUserId(null);
@@ -588,6 +615,53 @@ export default function Home() {
 
     return () => subscription.unsubscribe();
   }, [loadUserAndFriends]);
+
+  // 全域線上列表（Presence）監聽
+  useEffect(() => {
+    if (!currentUser) return;
+
+    let cancelled = false;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let activeChannel: ReturnType<typeof supabase.channel> | null = null;
+
+    const connectPresence = () => {
+      if (cancelled) return;
+      const channel = supabase.channel("global-online-presence", {
+        config: { presence: { key: currentUser.id } },
+      });
+      activeChannel = channel;
+
+      channel
+        .on("presence", { event: "sync" }, () => {
+          const state = channel.presenceState();
+          const onlineMap: Record<string, boolean> = {};
+          Object.keys(state).forEach((uid) => {
+            if (state[uid]?.length) {
+              onlineMap[uid] = true;
+            }
+          });
+          setOnlineUserIds(onlineMap);
+        })
+        .subscribe(async (status) => {
+          if (status === "SUBSCRIBED") {
+            await channel.track({
+              user_id: currentUser.id,
+              online_at: new Date().toISOString(),
+            });
+          } else if (status === "CLOSED" && !cancelled) {
+            reconnectTimer = setTimeout(connectPresence, 800);
+          }
+        });
+    };
+
+    connectPresence();
+
+    return () => {
+      cancelled = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (activeChannel) supabase.removeChannel(activeChannel);
+    };
+  }, [currentUser]);
 
   // 全域 Realtime 監聽：手機系統通知、未讀計數與好友申請通知
   useEffect(() => {
@@ -866,6 +940,11 @@ export default function Home() {
         (f) => f.status === "pending" && f.addressee_id === currentUser?.id
       ),
     [friendships, currentUser?.id]
+  );
+
+  const onlineFriends = useMemo(
+    () => friends.filter((f) => Boolean(onlineUserIds[f.id])),
+    [friends, onlineUserIds]
   );
 
   const totalUnreadMessages = useMemo(
@@ -1367,7 +1446,7 @@ export default function Home() {
       )}
 
       <div className="flex h-full w-full min-w-0 overflow-hidden rounded-2xl border border-zinc-800/80 bg-[#0c0c0f] shadow-2xl">
-        {/* 左側 IG 好友與搜尋面板 */}
+        {/* 左側 IG 好友、線上列表與搜尋面板 */}
         <aside
           className={`flex min-w-0 w-full flex-col border-r border-zinc-800/80 bg-[#111114] md:w-80 lg:w-96 ${
             selectedUser ? "hidden md:flex" : "flex"
@@ -1510,7 +1589,7 @@ export default function Home() {
               <div className="flex min-w-0 items-center gap-2">
                 <Smartphone className="h-4 w-4 shrink-0 text-indigo-400" />
                 <p className="truncate text-xs font-medium text-indigo-200">
-                  開啟手機系統通知，不錯過新訊息
+                  開啟手機系統通知，關閉軟體也能收訊息
                 </p>
               </div>
               <button
@@ -1643,6 +1722,41 @@ export default function Home() {
               </div>
             ) : (
               <>
+                {/* 線上好友橫向快選列表 */}
+                {onlineFriends.length > 0 && (
+                  <div className="border-b border-zinc-800/70 px-3 py-2.5">
+                    <div className="mb-2 flex items-center justify-between px-1">
+                      <span className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-400">
+                        <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                        線上好友（{onlineFriends.length}）
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3 overflow-x-auto pb-1">
+                      {onlineFriends.map((friend) => (
+                        <button
+                          key={friend.id}
+                          type="button"
+                          onClick={() => handleOpenChatWithFriend(friend.id)}
+                          className="group flex w-14 shrink-0 flex-col items-center gap-1 text-center"
+                        >
+                          <div className="relative">
+                            <Avatar
+                              username={friend.username}
+                              avatarUrl={friend.avatar_url}
+                              size="md"
+                              ring={selectedUser?.id === friend.id}
+                            />
+                            <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-[#111114] bg-emerald-500" />
+                          </div>
+                          <span className="w-full truncate text-[11px] font-medium text-zinc-300 group-hover:text-white">
+                            {friend.username}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {incomingRequests.length > 0 && (
                   <div className="border-b border-zinc-800/80 bg-indigo-950/15 p-3">
                     <div className="mb-2 flex items-center justify-between px-1">
@@ -1735,6 +1849,7 @@ export default function Home() {
                         const unreadCount = unreadByFriend[friend.id] || 0;
                         const lastMsg = lastMessageByFriend[friend.id];
                         const hasUnread = unreadCount > 0;
+                        const isOnline = Boolean(onlineUserIds[friend.id]);
 
                         const lastPreviewText = lastMsg
                           ? `${
@@ -1762,8 +1877,12 @@ export default function Home() {
                                 size="md"
                                 ring={hasUnread || selectedUser?.id === friend.id}
                               />
-                              {hasUnread && (
+                              {hasUnread ? (
                                 <span className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 border-[#111114] bg-indigo-500" />
+                              ) : (
+                                isOnline && (
+                                  <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-[#111114] bg-emerald-500" />
+                                )
                               )}
                             </div>
 
@@ -1926,18 +2045,18 @@ export default function Home() {
                 </div>
               </div>
 
-              {/* 2. 手機系統通知與音效設定 */}
+              {/* 2. 手機系統通知與背景推播設定 */}
               <div className="divide-y divide-zinc-800/80 rounded-2xl border border-zinc-800/80 bg-zinc-900/60">
                 <div className="flex items-center justify-between p-3.5">
                   <div className="flex items-center gap-3">
                     <Smartphone className="h-4 w-4 shrink-0 text-indigo-400" />
                     <div>
                       <p className="text-xs font-semibold text-zinc-100">
-                        手機系統通知
+                        手機系統通知（支援背景推播）
                       </p>
                       <p className="text-[11px] text-zinc-500">
                         {mobileNotifStatus.permission === "granted"
-                          ? "已授權，收到新訊息將推播至手機通知列"
+                          ? "已授權，即使關閉軟體仍可推播至手機通知列"
                           : mobileNotifStatus.permission === "denied"
                           ? "已被封鎖，請至手機／瀏覽器網站設定開啟通知"
                           : mobileNotifStatus.isIOS &&
@@ -2135,7 +2254,7 @@ export default function Home() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-t-3xl border border-zinc-800 bg-[#16161b] p-5 shadow-2xl sm:rounded-3xl"
+            className="w-full max-w-md rounded-t-3xl border border-zinc-800 bg-[#16161c] p-5 shadow-2xl sm:rounded-3xl"
           >
             <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-zinc-700 sm:hidden" />
 
