@@ -31,14 +31,13 @@ function writeLocalCache(userId: string, list: UserSticker[]) {
   }
 }
 
-/** 讀取該帳號永久雲端同步的自訂 GIF / 貼圖 */
 export async function fetchUserStickers(
   userId: string
 ): Promise<{ items: UserSticker[]; syncError?: string }> {
   const cached = readLocalCache(userId);
 
   const { data, error } = await supabase
-    .from("user_stickers")
+    .from("user_stickers" as never)
     .select("*")
     .eq("user_id", userId)
     .order("created_at", { ascending: false });
@@ -55,7 +54,6 @@ export async function fetchUserStickers(
   return { items: remoteList };
 }
 
-/** 上傳新 GIF 至雲端儲存空間並永久同步寫入該帳號 */
 export async function uploadAndSaveUserSticker(
   userId: string,
   file: File
@@ -94,12 +92,12 @@ export async function uploadAndSaveUserSticker(
   const publicUrl = pubData.publicUrl;
 
   const { data: inserted, error: insertErr } = await supabase
-    .from("user_stickers")
+    .from("user_stickers" as never)
     .insert({
       user_id: userId,
       file_url: publicUrl,
       file_name: file.name || "custom.gif",
-    })
+    } as never)
     .select()
     .single();
 
@@ -121,7 +119,6 @@ export async function uploadAndSaveUserSticker(
   return { item: saved };
 }
 
-/** 將聊天室收到的 GIF 一鍵收藏並永久同步到該帳號 */
 export async function saveExistingGifToAccount(
   userId: string,
   fileUrl: string,
@@ -133,12 +130,12 @@ export async function saveExistingGifToAccount(
   }
 
   const { data: inserted, error } = await supabase
-    .from("user_stickers")
+    .from("user_stickers" as never)
     .insert({
       user_id: userId,
       file_url: fileUrl,
       file_name: fileName,
-    })
+    } as never)
     .select()
     .single();
 
@@ -155,13 +152,12 @@ export async function saveExistingGifToAccount(
   return { item: saved };
 }
 
-/** 從該帳號永久刪除指定自訂 GIF */
 export async function deleteUserSticker(
   userId: string,
   stickerId: string
 ): Promise<boolean> {
   const { error } = await supabase
-    .from("user_stickers")
+    .from("user_stickers" as never)
     .delete()
     .eq("id", stickerId)
     .eq("user_id", userId);
