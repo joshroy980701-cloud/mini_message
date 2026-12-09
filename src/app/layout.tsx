@@ -4,14 +4,14 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Mini Message",
   description: "即時深色私人通訊空間",
-  manifest: "/manifest.json?v=3",
+  manifest: "/manifest.json?v=4",
   icons: {
     icon: [
-      { url: "/icon?v=3", type: "image/png", sizes: "512x512" },
-      { url: "/icon-192?v=3", type: "image/png", sizes: "192x192" },
-      { url: "/icon.svg?v=3", type: "image/svg+xml" },
+      { url: "/pwa-icon-512.png", type: "image/png", sizes: "512x512" },
+      { url: "/pwa-icon-192.png", type: "image/png", sizes: "192x192" },
+      { url: "/icon.svg", type: "image/svg+xml" },
     ],
-    apple: [{ url: "/apple-icon?v=3", sizes: "180x180", type: "image/png" }],
+    apple: [{ url: "/apple-icon", sizes: "180x180", type: "image/png" }],
   },
   appleWebApp: {
     capable: true,
@@ -35,8 +35,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="zh-TW" className="dark">
-      <body className="bg-black text-white antialiased selection:bg-[#8b2cf5] selection:text-white">
+    <html lang="zh-TW" className="dark select-none">
+      <body className="select-none bg-black text-white antialiased selection:bg-[#8b2cf5] selection:text-white">
         {children}
       </body>
     </html>
