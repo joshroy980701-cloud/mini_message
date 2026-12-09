@@ -11,6 +11,7 @@ import {
   ChevronRight,
   Copy,
   Download,
+  Heart,
   ImagePlus,
   Loader2,
   Reply,
@@ -27,8 +28,11 @@ import { Message, Profile } from "@/types/chat";
 import Avatar from "@/components/Avatar";
 import StickerGifPicker from "@/components/StickerGifPicker";
 
+type ReactionMap = Record<string, string[]>;
+
 type ChatMessage = Message & {
   reply_to_id?: string | null;
+  reactions?: ReactionMap | null;
 };
 
 interface ChatWindowProps {
@@ -43,12 +47,32 @@ interface ChatWindowProps {
 
 const QUICK_REACTIONS = ["❤️", "😂", "😮", "😢", "😡", "👍", "🔥"];
 
+function normalizeReactions(raw: unknown): ReactionMap {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const result: ReactionMap = {};
+  for (const [emoji, users] of Object.entries(
+    raw as Record<string, unknown>
+  )) {
+    if (Array.isArray(users)) {
+      const validUsers = users.filter(
+        (u): u is string => typeof u === "string" && Boolean(u)
+      );
+      if (validUsers.length > 0) {
+        result[emoji] = Array.from(new Set(validUsers));
+      }
+    }
+  }
+  return result;
+}
+
 function parseGalleryUrls(rawUrl?: string | null): string[] {
   if (!rawUrl) return [];
   try {
     const parsed = JSON.parse(rawUrl);
     if (Array.isArray(parsed)) {
-      return parsed.filter((u): u is string => typeof u === "string" && Boolean(u));
+      return parsed.filter(
+        (u): u is string => typeof u === "string" && Boolean(u)
+      );
     }
   } catch {
     // 忽略非 JSON 格式
@@ -89,6 +113,16 @@ export default function ChatWindow({
   const [showPicker, setShowPicker] = useState(false);
   const [savedGifUrls, setSavedGifUrls] = useState<Record<string, boolean>>({});
   const [isReceiverOnline, setIsReceiverOnline] = useState(false);
+  const [isReceiverTyping, setIsReceiverTyping] = useState(false);
+
+  // 雙擊愛心動畫與本地備援狀態
+  const [heartBurstMsgId, setHeartBurstMsgId] = useState<string | null>(null);
+  const [localReactions, setLocalReactions] = useState<
+    Record<string, ReactionMap>
+  >({});
+  const heartBurstTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastTapRef = useRef<{ id: string; time: number } | null>(null);
+  const singleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // 全螢幕相片燈箱預覽（支援多圖切換與下載）
   const [lightbox, setLightbox] = useState<{
@@ -113,10 +147,15 @@ export default function ChatWindow({
   );
   const [copiedToast, setCopiedToast] = useState(false);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressFiredRef = useRef(false);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const mediaInputRef = useRef<HTMLInputElement | null>(null);
+  const typingChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(
+    null
+  );
+  const lastTypingSentRef = useRef<number>(0);
 
   const fontSizeClass =
     settings.fontSize === "sm"
@@ -167,7 +206,7 @@ export default function ChatWindow({
     loadMessages();
   }, [loadMessages]);
 
-  // 即時線上狀態（Presence）與訊息同步
+  // 即時線上狀態（Presence）、打字中廣播與訊息／愛心反應同步
   useEffect(() => {
     const presenceChannel = supabase.channel("global-online-presence", {
       config: { presence: { key: currentUser.id } },
@@ -187,6 +226,26 @@ export default function ChatWindow({
         }
       });
 
+    const roomIds = [currentUser.id, receiver.id].sort().join("-");
+    let typingClearTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const chatRoomChannel = supabase
+      .channel(`room-live-${roomIds}`)
+      .on("broadcast", { event: "typing" }, (payload) => {
+        if (payload.payload?.senderId === receiver.id) {
+          setIsReceiverTyping(Boolean(payload.payload?.isTyping));
+          if (typingClearTimer) clearTimeout(typingClearTimer);
+          if (payload.payload?.isTyping) {
+            typingClearTimer = setTimeout(() => {
+              setIsReceiverTyping(false);
+            }, 3500);
+          }
+        }
+      })
+      .subscribe();
+
+    typingChannelRef.current = chatRoomChannel;
+
     const msgChannel = supabase
       .channel(`chat-${currentUser.id}-${receiver.id}`)
       .on(
@@ -205,6 +264,10 @@ export default function ChatWindow({
               msg.receiver_id === currentUser.id);
 
           if (!isRelevant || msg.deleted_by?.includes(currentUser.id)) return;
+
+          if (msg.sender_id === receiver.id) {
+            setIsReceiverTyping(false);
+          }
 
           setMessages((prev) =>
             prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]
@@ -237,10 +300,93 @@ export default function ChatWindow({
       .subscribe();
 
     return () => {
+      if (typingClearTimer) clearTimeout(typingClearTimer);
+      typingChannelRef.current = null;
       supabase.removeChannel(presenceChannel);
+      supabase.removeChannel(chatRoomChannel);
       supabase.removeChannel(msgChannel);
     };
   }, [currentUser.id, receiver.id, scrollToBottom, markIncomingAsRead]);
+
+  const emitTypingStatus = (isTyping: boolean) => {
+    const now = Date.now();
+    if (isTyping && now - lastTypingSentRef.current < 1500) return;
+    lastTypingSentRef.current = isTyping ? now : 0;
+
+    typingChannelRef.current?.send({
+      type: "broadcast",
+      event: "typing",
+      payload: {
+        senderId: currentUser.id,
+        isTyping,
+      },
+    });
+  };
+
+  const getMessageReactions = (msg: ChatMessage): ReactionMap => {
+    if (localReactions[msg.id]) {
+      return localReactions[msg.id];
+    }
+    return normalizeReactions(msg.reactions);
+  };
+
+  // 切換訊息氣泡上的表情反應（支援雙擊愛心與長按快捷表情）
+  const handleToggleReaction = async (
+    msg: ChatMessage,
+    emoji: string,
+    forceAddOnly = false
+  ) => {
+    const currentMap = getMessageReactions(msg);
+    const existingUsers = currentMap[emoji] || [];
+    const alreadyReacted = existingUsers.includes(currentUser.id);
+
+    let nextUsers: string[];
+    if (forceAddOnly) {
+      nextUsers = alreadyReacted
+        ? existingUsers
+        : [...existingUsers, currentUser.id];
+    } else {
+      nextUsers = alreadyReacted
+        ? existingUsers.filter((id) => id !== currentUser.id)
+        : [...existingUsers, currentUser.id];
+    }
+
+    const nextMap: ReactionMap = { ...currentMap };
+    if (nextUsers.length > 0) {
+      nextMap[emoji] = nextUsers;
+    } else {
+      delete nextMap[emoji];
+    }
+
+    // 立即更新畫面反應徽章
+    setLocalReactions((prev) => ({ ...prev, [msg.id]: nextMap }));
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msg.id ? { ...m, reactions: nextMap } : m))
+    );
+
+    // 同步寫入 Supabase 資料庫讓對方即時看到愛心
+    await supabase
+      .from("messages")
+      .update({ reactions: nextMap })
+      .eq("id", msg.id);
+  };
+
+  // 雙擊訊息氣泡觸發大愛心動畫＋按愛心
+  const handleDoubleTapHeart = async (msg: ChatMessage) => {
+    if (msg.is_unsent) return;
+
+    if (typeof navigator !== "undefined" && navigator.vibrate) {
+      navigator.vibrate([18, 30, 18]);
+    }
+
+    setHeartBurstMsgId(msg.id);
+    if (heartBurstTimerRef.current) clearTimeout(heartBurstTimerRef.current);
+    heartBurstTimerRef.current = setTimeout(() => {
+      setHeartBurstMsgId((prev) => (prev === msg.id ? null : prev));
+    }, 750);
+
+    await handleToggleReaction(msg, "❤️", true);
+  };
 
   const triggerReplyTo = (msg: ChatMessage) => {
     setReplyingTo(msg);
@@ -327,7 +473,24 @@ export default function ChatWindow({
     setSending(true);
     setText("");
     setReplyingTo(null);
+    emitTypingStatus(false);
     await insertMessage({ content: trimmed, reply_to_id: replyId });
+    setSending(false);
+  };
+
+  // 輸入框空白時點擊右側愛心按鈕直接傳送大愛心（IG 經典快捷愛心）
+  const handleSendQuickHeart = async () => {
+    if (sending) return;
+    const replyId = replyingTo?.id || null;
+    setSending(true);
+    setReplyingTo(null);
+    await insertMessage({
+      file_url:
+        "https://fonts.gstatic.com/s/e/notoemoji/latest/2764_fe0f/512.webp",
+      file_type: "sticker/builtin",
+      file_name: "愛心",
+      reply_to_id: replyId,
+    });
     setSending(false);
   };
 
@@ -450,6 +613,7 @@ export default function ChatWindow({
         is_unsent: true,
         content: null,
         file_url: null,
+        reactions: {},
       })
       .eq("id", msg.id);
   };
@@ -483,7 +647,33 @@ export default function ChatWindow({
     }
   };
 
-  // 手勢處理：左滑回覆 + 長按開啟對話選單
+  // 避免雙擊相片按愛心時誤觸單擊放大燈箱
+  const handleImageClickWithDoubleTapGuard = (
+    msg: ChatMessage,
+    urls: string[],
+    index: number
+  ) => {
+    const now = Date.now();
+    if (
+      lastTapRef.current &&
+      lastTapRef.current.id === msg.id &&
+      now - lastTapRef.current.time < 300
+    ) {
+      if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
+      lastTapRef.current = null;
+      handleDoubleTapHeart(msg);
+      return;
+    }
+
+    lastTapRef.current = { id: msg.id, time: now };
+    if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
+    singleTapTimerRef.current = setTimeout(() => {
+      setLightbox({ urls, index });
+      lastTapRef.current = null;
+    }, 260);
+  };
+
+  // 手勢處理：雙擊愛心 + 左滑回覆 + 長按開啟對話選單
   const clearLongPress = () => {
     if (longPressTimerRef.current) {
       clearTimeout(longPressTimerRef.current);
@@ -497,6 +687,7 @@ export default function ChatWindow({
   ) => {
     if (msg.is_unsent) return;
     const touch = e.touches[0];
+    longPressFiredRef.current = false;
     touchStartRef.current = {
       id: msg.id,
       x: touch.clientX,
@@ -506,6 +697,7 @@ export default function ChatWindow({
 
     clearLongPress();
     longPressTimerRef.current = setTimeout(() => {
+      longPressFiredRef.current = true;
       if (typeof navigator !== "undefined" && navigator.vibrate) {
         navigator.vibrate(22);
       }
@@ -535,12 +727,34 @@ export default function ChatWindow({
 
   const handleMessageTouchEnd = (msg: ChatMessage) => {
     clearLongPress();
+    const start = touchStartRef.current;
+
     if (swipingMsgId === msg.id && swipeOffset <= -48) {
       if (typeof navigator !== "undefined" && navigator.vibrate) {
         navigator.vibrate(15);
       }
       triggerReplyTo(msg);
+    } else if (
+      start &&
+      start.id === msg.id &&
+      !start.moved &&
+      !longPressFiredRef.current &&
+      !msg.is_unsent
+    ) {
+      const now = Date.now();
+      if (
+        lastTapRef.current &&
+        lastTapRef.current.id === msg.id &&
+        now - lastTapRef.current.time < 300
+      ) {
+        if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
+        lastTapRef.current = null;
+        handleDoubleTapHeart(msg);
+      } else {
+        lastTapRef.current = { id: msg.id, time: now };
+      }
     }
+
     setSwipingMsgId(null);
     setSwipeOffset(0);
     touchStartRef.current = null;
@@ -566,7 +780,7 @@ export default function ChatWindow({
         </div>
       )}
 
-      {/* 頂部聊天對象標題列（含即時線上狀態） */}
+      {/* 頂部聊天對象標題列（含即時線上狀態與輸入狀態） */}
       <header className="flex items-center justify-between border-b border-zinc-800/80 bg-[#111114] px-3.5 py-3">
         <div className="flex min-w-0 items-center gap-3">
           <button
@@ -594,18 +808,24 @@ export default function ChatWindow({
               {receiver.username}
             </h2>
             <p className="flex items-center gap-1.5 text-[11px] text-zinc-400">
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  isReceiverOnline ? "bg-emerald-400" : "bg-zinc-600"
-                }`}
-              />
-              <span>{isReceiverOnline ? "線上中" : "離線"}</span>
+              {isReceiverTyping ? (
+                <span className="font-medium text-indigo-400">正在輸入...</span>
+              ) : (
+                <>
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      isReceiverOnline ? "bg-emerald-400" : "bg-zinc-600"
+                    }`}
+                  />
+                  <span>{isReceiverOnline ? "線上中" : "離線"}</span>
+                </>
+              )}
             </p>
           </div>
         </div>
       </header>
 
-      {/* 訊息列表區（支援多張相片網格、左滑回覆與長按對話操作列表） */}
+      {/* 訊息列表區（支援雙擊愛心、表情徽章、多張相片網格、左滑回覆與長按選單） */}
       <div className="flex-1 space-y-2.5 overflow-x-hidden overflow-y-auto px-3.5 py-4">
         {loading ? (
           <div className="flex h-full items-center justify-center">
@@ -623,7 +843,7 @@ export default function ChatWindow({
               {receiver.username}
             </p>
             <p className="mt-1 text-xs text-zinc-500">
-              支援一次多選傳送相片、左滑快速回覆、長按開啟功能選單
+              雙擊訊息可按愛心、左滑快速回覆、長按開啟功能選單
             </p>
           </div>
         ) : (
@@ -642,6 +862,7 @@ export default function ChatWindow({
               ? messages.find((m) => m.id === msg.reply_to_id) || null
               : null;
 
+            const reactionEntries = Object.entries(getMessageReactions(msg));
             const currentOffset = swipingMsgId === msg.id ? swipeOffset : 0;
 
             if (msg.is_unsent) {
@@ -663,6 +884,7 @@ export default function ChatWindow({
               <div
                 id={`msg-item-${msg.id}`}
                 key={msg.id}
+                onDoubleClick={() => handleDoubleTapHeart(msg)}
                 onTouchStart={(e) => handleMessageTouchStart(e, msg)}
                 onTouchMove={(e) => handleMessageTouchMove(e, msg)}
                 onTouchEnd={() => handleMessageTouchEnd(msg)}
@@ -737,67 +959,117 @@ export default function ChatWindow({
                       </button>
                     )}
 
-                    {/* 1. 多張相片相簿網格渲染 */}
-                    {isGallery && galleryUrls.length > 0 ? (
+                    {/* 氣泡外層容器（承載雙擊愛心爆發動畫） */}
+                    <div className="relative">
+                      {heartBurstMsgId === msg.id && (
+                        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+                          <span className="absolute h-14 w-14 animate-ping rounded-full bg-rose-500/40" />
+                          <Heart className="h-12 w-12 fill-rose-500 text-rose-500 drop-shadow-[0_4px_16px_rgba(244,63,94,0.85)]" />
+                        </div>
+                      )}
+
+                      {/* 1. 多張相片相簿網格渲染 */}
+                      {isGallery && galleryUrls.length > 0 ? (
+                        <div
+                          className={`grid gap-1.5 overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/90 p-1.5 ${
+                            galleryUrls.length === 2 || galleryUrls.length === 4
+                              ? "grid-cols-2"
+                              : "grid-cols-3"
+                          }`}
+                        >
+                          {galleryUrls.map((imgUrl, idx) => (
+                            <button
+                              key={`${msg.id}-img-${idx}`}
+                              type="button"
+                              onClick={() =>
+                                handleImageClickWithDoubleTapGuard(
+                                  msg,
+                                  galleryUrls,
+                                  idx
+                                )
+                              }
+                              className="group/item relative aspect-square w-24 overflow-hidden rounded-xl bg-zinc-950 sm:w-28"
+                            >
+                              <img
+                                src={imgUrl}
+                                alt={`相片 ${idx + 1}`}
+                                loading="lazy"
+                                className="h-full w-full object-cover transition group-hover/item:scale-105"
+                              />
+                            </button>
+                          ))}
+                        </div>
+                      ) : isSticker && msg.file_url ? (
+                        /* 2. 貼圖、大愛心與自訂 GIF 無白邊渲染 */
+                        <div className="relative">
+                          <img
+                            src={msg.file_url}
+                            alt={msg.file_name || "貼圖"}
+                            className="h-28 w-28 rounded-2xl object-contain sm:h-32 sm:w-32"
+                          />
+                        </div>
+                      ) : msg.file_url && msg.file_type?.startsWith("image/") ? (
+                        /* 3. 單張相片或線上 GIF 渲染（點擊可放大與下載，雙擊按愛心） */
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleImageClickWithDoubleTapGuard(
+                              msg,
+                              [msg.file_url!],
+                              0
+                            )
+                          }
+                          className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900"
+                        >
+                          <img
+                            src={msg.file_url}
+                            alt={msg.file_name || "圖片"}
+                            className="max-h-64 max-w-full object-contain"
+                          />
+                        </button>
+                      ) : (
+                        /* 4. 純文字訊息氣泡 */
+                        <div
+                          className={`rounded-2xl px-3.5 py-2 leading-relaxed break-words ${fontSizeClass} ${
+                            isMine
+                              ? "bg-gradient-to-r from-indigo-500 via-blue-600 to-violet-600 text-white"
+                              : "border border-zinc-800/90 bg-zinc-900 text-zinc-100"
+                          }`}
+                        >
+                          {msg.content}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* IG 風格氣泡底部表情反應徽章列 */}
+                    {reactionEntries.length > 0 && (
                       <div
-                        className={`grid gap-1.5 overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/90 p-1.5 ${
-                          galleryUrls.length === 2 || galleryUrls.length === 4
-                            ? "grid-cols-2"
-                            : "grid-cols-3"
+                        className={`-mt-1.5 z-10 flex flex-wrap items-center gap-1 ${
+                          isMine ? "justify-end pr-1" : "justify-start pl-1"
                         }`}
                       >
-                        {galleryUrls.map((imgUrl, idx) => (
-                          <button
-                            key={`${msg.id}-img-${idx}`}
-                            type="button"
-                            onClick={() =>
-                              setLightbox({ urls: galleryUrls, index: idx })
-                            }
-                            className="group/item relative aspect-square w-24 overflow-hidden rounded-xl bg-zinc-950 sm:w-28"
-                          >
-                            <img
-                              src={imgUrl}
-                              alt={`相片 ${idx + 1}`}
-                              loading="lazy"
-                              className="h-full w-full object-cover transition group-hover/item:scale-105"
-                            />
-                          </button>
-                        ))}
-                      </div>
-                    ) : isSticker && msg.file_url ? (
-                      /* 2. 貼圖與自訂 GIF 無白邊渲染 */
-                      <div className="relative">
-                        <img
-                          src={msg.file_url}
-                          alt={msg.file_name || "貼圖"}
-                          className="h-32 w-32 rounded-2xl object-contain sm:h-36 sm:w-36"
-                        />
-                      </div>
-                    ) : msg.file_url && msg.file_type?.startsWith("image/") ? (
-                      /* 3. 單張相片或線上 GIF 渲染（點擊可放大與下載） */
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setLightbox({ urls: [msg.file_url!], index: 0 })
-                        }
-                        className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900"
-                      >
-                        <img
-                          src={msg.file_url}
-                          alt={msg.file_name || "圖片"}
-                          className="max-h-64 max-w-full object-contain"
-                        />
-                      </button>
-                    ) : (
-                      /* 4. 純文字訊息氣泡 */
-                      <div
-                        className={`rounded-2xl px-3.5 py-2 leading-relaxed break-words ${fontSizeClass} ${
-                          isMine
-                            ? "bg-gradient-to-r from-indigo-500 via-blue-600 to-violet-600 text-white"
-                            : "border border-zinc-800/90 bg-zinc-900 text-zinc-100"
-                        }`}
-                      >
-                        {msg.content}
+                        {reactionEntries.map(([emoji, users]) => {
+                          const iReacted = users.includes(currentUser.id);
+                          return (
+                            <button
+                              key={`${msg.id}-rx-${emoji}`}
+                              type="button"
+                              onClick={() => handleToggleReaction(msg, emoji)}
+                              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs shadow-md transition active:scale-95 ${
+                                iReacted
+                                  ? "border-indigo-500/60 bg-[#222233] text-white"
+                                  : "border-zinc-700/80 bg-[#18181f] text-zinc-200 hover:border-zinc-600"
+                              }`}
+                            >
+                              <span>{emoji}</span>
+                              {users.length > 1 && (
+                                <span className="text-[10px] font-semibold text-zinc-300">
+                                  {users.length}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
 
@@ -855,6 +1127,23 @@ export default function ChatWindow({
             );
           })
         )}
+
+        {/* 對方正在輸入中動態氣泡 */}
+        {isReceiverTyping && (
+          <div className="flex items-center gap-2">
+            <Avatar
+              username={receiver.username}
+              avatarUrl={receiver.avatar_url}
+              size="sm"
+            />
+            <div className="flex items-center gap-1 rounded-2xl border border-zinc-800/90 bg-zinc-900 px-3.5 py-2.5">
+              <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-zinc-400 [animation-delay:-0.3s]" />
+              <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-zinc-400 [animation-delay:-0.15s]" />
+              <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-zinc-400" />
+            </div>
+          </div>
+        )}
+
         <div ref={bottomRef} />
       </div>
 
@@ -892,7 +1181,7 @@ export default function ChatWindow({
         />
       )}
 
-      {/* 底部輸入列（支援多選相片） */}
+      {/* 底部輸入列（支援多選相片與輸入框空白時一鍵愛心） */}
       <form
         onSubmit={handleSendText}
         className="flex items-center gap-2 border-t border-zinc-800/80 bg-[#111114] px-3 py-2.5"
@@ -937,18 +1226,36 @@ export default function ChatWindow({
           ref={inputRef}
           type="text"
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            const val = e.target.value;
+            setText(val);
+            emitTypingStatus(Boolean(val.trim()));
+          }}
+          onBlur={() => emitTypingStatus(false)}
           placeholder={`傳訊息給 ${receiver.username}...`}
           className="min-w-0 flex-1 rounded-full border border-zinc-800 bg-zinc-900/90 px-4 py-2 text-base text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-indigo-500 sm:text-sm"
         />
 
-        <button
-          type="submit"
-          disabled={!text.trim() || sending}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-indigo-500 to-violet-600 text-white shadow transition hover:brightness-110 disabled:opacity-40"
-        >
-          <Send className="h-4 w-4" />
-        </button>
+        {text.trim() ? (
+          <button
+            type="submit"
+            disabled={sending}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-indigo-500 to-violet-600 text-white shadow transition hover:brightness-110 disabled:opacity-40"
+            title="傳送訊息"
+          >
+            <Send className="h-4 w-4" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={sending}
+            onClick={handleSendQuickHeart}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-rose-500 transition hover:bg-rose-950/50 active:scale-90 disabled:opacity-40"
+            title="傳送愛心"
+          >
+            <Heart className="h-5 w-5 fill-rose-500" />
+          </button>
+        )}
       </form>
 
       {/* 全螢幕相片燈箱預覽（支援多張相片左右切換與下載） */}
@@ -1040,7 +1347,7 @@ export default function ChatWindow({
         </div>
       )}
 
-      {/* 長按對話彈出的快捷表情與功能選單列表 */}
+      {/* 長按對話彈出的快捷表情反應列與功能選單列表 */}
       {contextMenuMsg && (
         <div
           onClick={() => setContextMenuMsg(null)}
@@ -1050,25 +1357,30 @@ export default function ChatWindow({
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-xs space-y-2.5"
           >
-            {/* 快捷表情反應列 */}
-            <div className="flex items-center justify-between rounded-full border border-zinc-800 bg-[#181820] px-3 py-2 shadow-2xl">
-              {QUICK_REACTIONS.map((emoji) => (
-                <button
-                  key={emoji}
-                  type="button"
-                  onClick={async () => {
-                    const target = contextMenuMsg;
-                    setContextMenuMsg(null);
-                    await insertMessage({
-                      content: emoji,
-                      reply_to_id: target.id,
-                    });
-                  }}
-                  className="text-xl transition hover:scale-125 active:scale-95"
-                >
-                  {emoji}
-                </button>
-              ))}
+            {/* 快捷表情反應列（直接掛載於訊息氣泡上） */}
+            <div className="flex items-center justify-between rounded-full border border-zinc-800 bg-[#181820] px-2.5 py-2 shadow-2xl">
+              {QUICK_REACTIONS.map((emoji) => {
+                const currentMap = getMessageReactions(contextMenuMsg);
+                const isSelected = Boolean(
+                  currentMap[emoji]?.includes(currentUser.id)
+                );
+                return (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={async () => {
+                      const target = contextMenuMsg;
+                      setContextMenuMsg(null);
+                      await handleToggleReaction(target, emoji);
+                    }}
+                    className={`flex h-9 w-9 items-center justify-center rounded-full text-xl transition hover:scale-125 active:scale-95 ${
+                      isSelected ? "bg-indigo-600/35 ring-1 ring-indigo-400" : ""
+                    }`}
+                  >
+                    {emoji}
+                  </button>
+                );
+              })}
             </div>
 
             {/* 訊息內容預覽與操作列表 */}
