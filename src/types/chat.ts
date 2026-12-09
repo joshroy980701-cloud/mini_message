@@ -27,6 +27,7 @@ export interface Message {
   reply_to_id?: string | null;
   reply_preview?: string | null;
   reaction?: string | null;
+  reactions?: Record<string, string[]> | null;
   read_at?: string | null;
   created_at: string;
 }
