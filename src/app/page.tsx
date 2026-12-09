@@ -175,13 +175,36 @@ export default function Home() {
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const selectedUserIdRef = useRef<string | null>(null);
+  const showSettingsModalRef = useRef(false);
+  const showAccountSwitcherRef = useRef(false);
+  const isAddingAccountRef = useRef(false);
+  const hasPushedChatHistoryRef = useRef(false);
+
   const friendsRef = useRef<Profile[]>([]);
   const incomingProfilesRef = useRef<Record<string, Profile>>({});
   const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
 
+  const [showAccountSwitcher, setShowAccountSwitcher] = useState(false);
+  const [switchingAccountId, setSwitchingAccountId] = useState<string | null>(
+    null
+  );
+  const [isAddingAccount, setIsAddingAccount] = useState(false);
+
   useEffect(() => {
     selectedUserIdRef.current = selectedUserId;
   }, [selectedUserId]);
+
+  useEffect(() => {
+    showSettingsModalRef.current = showSettingsModal;
+  }, [showSettingsModal]);
+
+  useEffect(() => {
+    showAccountSwitcherRef.current = showAccountSwitcher;
+  }, [showAccountSwitcher]);
+
+  useEffect(() => {
+    isAddingAccountRef.current = isAddingAccount;
+  }, [isAddingAccount]);
 
   useEffect(() => {
     friendsRef.current = friends;
@@ -194,12 +217,6 @@ export default function Home() {
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
-
-  const [showAccountSwitcher, setShowAccountSwitcher] = useState(false);
-  const [switchingAccountId, setSwitchingAccountId] = useState<string | null>(
-    null
-  );
-  const [isAddingAccount, setIsAddingAccount] = useState(false);
 
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressTriggeredRef = useRef(false);
@@ -229,7 +246,25 @@ export default function Home() {
     }, 4500);
   }, []);
 
+  // 開啟聊天室時推入一筆歷史狀態，讓手機原生返回鍵／側滑返回能回到軟體首頁
   const handleOpenChatWithFriend = useCallback((friendId: string) => {
+    if (
+      typeof window !== "undefined" &&
+      !hasPushedChatHistoryRef.current &&
+      !selectedUserIdRef.current
+    ) {
+      try {
+        window.history.pushState(
+          { miniMsgView: "chat", friendId },
+          "",
+          window.location.href
+        );
+        hasPushedChatHistoryRef.current = true;
+      } catch {
+        // 忽略歷史紀錄限制
+      }
+    }
+
     setSelectedUserId(friendId);
     setUnreadByFriend((prev) => {
       if (!prev[friendId]) return prev;
@@ -237,6 +272,49 @@ export default function Home() {
       delete copy[friendId];
       return copy;
     });
+  }, []);
+
+  // 點擊左上角返回鍵回到軟體首頁並同步清理歷史堆疊
+  const handleCloseChatToHome = useCallback(() => {
+    setSelectedUserId(null);
+    if (typeof window !== "undefined" && hasPushedChatHistoryRef.current) {
+      hasPushedChatHistoryRef.current = false;
+      try {
+        window.history.back();
+      } catch {
+        // 忽略歷史紀錄限制
+      }
+    }
+  }, []);
+
+  // 監聽手機原生返回鍵 / 手勢返回（popstate）
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const handlePopState = () => {
+      if (showSettingsModalRef.current) {
+        setShowSettingsModal(false);
+        return;
+      }
+      if (showAccountSwitcherRef.current) {
+        setShowAccountSwitcher(false);
+        return;
+      }
+      if (isAddingAccountRef.current) {
+        setIsAddingAccount(false);
+        setAuthError("");
+        return;
+      }
+      if (selectedUserIdRef.current) {
+        hasPushedChatHistoryRef.current = false;
+        setSelectedUserId(null);
+      }
+    };
+
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
   }, []);
 
   useEffect(() => {
@@ -257,8 +335,8 @@ export default function Home() {
         const params = new URLSearchParams(window.location.search);
         const chatParam = params.get("chat");
         if (chatParam) {
-          setSelectedUserId(chatParam);
           window.history.replaceState({}, "", "/");
+          handleOpenChatWithFriend(chatParam);
         }
       } catch {
         // 忽略網址解析異常
@@ -621,6 +699,7 @@ export default function Home() {
         setUnreadByFriend({});
         setLastMessageByFriend({});
         setSelectedUserId(null);
+        hasPushedChatHistoryRef.current = false;
         setLoading(false);
       }
     });
@@ -675,7 +754,7 @@ export default function Home() {
     };
   }, [currentUser]);
 
-  // 全域 Realtime 監聽：手機系統通知、未讀計數與好友申請通知
+  // 全域 Realtime 監聽
   useEffect(() => {
     if (!currentUser) return;
 
@@ -1036,6 +1115,7 @@ export default function Home() {
 
     setSwitchingAccountId(target.id);
     setSelectedUserId(null);
+    hasPushedChatHistoryRef.current = false;
     setSearchQuery("");
 
     try {
@@ -1220,6 +1300,7 @@ export default function Home() {
     const remaining = removeSavedAccount(currentUser.id);
     setSavedAccounts(remaining);
     setSelectedUserId(null);
+    hasPushedChatHistoryRef.current = false;
 
     if (remaining.length > 0) {
       const nextAcc = remaining[0];
@@ -1238,16 +1319,16 @@ export default function Home() {
 
   if (loading) {
     return (
-      <div className="box-border flex h-[100dvh] w-full max-w-[100vw] items-center justify-center overflow-hidden bg-[#09090b] px-4">
-        <p className="text-sm text-zinc-500">Loading...</p>
+      <div className="box-border flex h-[100dvh] w-full max-w-[100vw] items-center justify-center overflow-hidden bg-black px-4">
+        <Loader2 className="h-6 w-6 animate-spin text-[#8b2cf5]" />
       </div>
     );
   }
 
   if (!currentUser || isAddingAccount) {
     return (
-      <div className="box-border flex h-[100dvh] w-full max-w-[100vw] flex-col items-center justify-center overflow-hidden bg-[#09090b] px-4">
-        <div className="w-full max-w-sm rounded-3xl border border-zinc-800/90 bg-[#121216] p-7 shadow-2xl">
+      <div className="box-border flex h-[100dvh] w-full max-w-[100vw] flex-col items-center justify-center overflow-hidden bg-black px-4">
+        <div className="w-full max-w-sm rounded-3xl border border-[#262626] bg-[#121212] p-7 shadow-2xl">
           {currentUser && isAddingAccount && (
             <button
               type="button"
@@ -1255,7 +1336,7 @@ export default function Home() {
                 setIsAddingAccount(false);
                 setAuthError("");
               }}
-              className="mb-4 inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900/90 px-3 py-1 text-xs text-zinc-300 transition hover:bg-zinc-800"
+              className="mb-4 inline-flex items-center gap-1.5 rounded-full bg-[#262626] px-3 py-1 text-xs text-white transition hover:bg-[#323232]"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               {currentUser.username || "返回"}
@@ -1263,15 +1344,15 @@ export default function Home() {
           )}
 
           <div className="mb-6 flex flex-col items-center text-center">
-            <div className="mb-3 rounded-2xl bg-gradient-to-tr from-amber-500 via-fuchsia-500 to-indigo-500 p-[2px] shadow-lg shadow-indigo-950/50">
-              <div className="flex h-14 w-14 items-center justify-center rounded-[14px] bg-[#121216] text-white">
-                <MessageCircle className="h-7 w-7 text-indigo-400" />
+            <div className="mb-3 rounded-2xl bg-gradient-to-tr from-amber-500 via-fuchsia-500 to-indigo-500 p-[2px]">
+              <div className="flex h-14 w-14 items-center justify-center rounded-[14px] bg-black text-white">
+                <MessageCircle className="h-7 w-7 text-[#a855f7]" />
               </div>
             </div>
             <h1 className="text-2xl font-bold tracking-tight text-white">
               Mini Message
             </h1>
-            <p className="mt-1 text-xs text-zinc-400">
+            <p className="mt-1 text-xs text-[#a8a8a8]">
               {isSignUp ? "建立個人檔案，搜尋好友開始聊天" : "登入你的深色通訊空間"}
             </p>
           </div>
@@ -1279,7 +1360,7 @@ export default function Home() {
           <form onSubmit={handleAuth} className="space-y-4">
             {isSignUp && (
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-zinc-400">
+                <label className="mb-1.5 block text-xs font-medium text-[#a8a8a8]">
                   顯示名稱
                 </label>
                 <input
@@ -1288,13 +1369,13 @@ export default function Home() {
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="例如：小明"
-                  className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2.5 text-base text-zinc-100 placeholder-zinc-600 outline-none transition focus:border-indigo-500 sm:text-sm"
+                  className="w-full rounded-xl border border-[#262626] bg-[#1a1a1a] px-3.5 py-2.5 text-base text-white placeholder-[#737373] outline-none transition focus:border-[#8b2cf5] sm:text-sm"
                 />
               </div>
             )}
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-zinc-400">
+              <label className="mb-1.5 block text-xs font-medium text-[#a8a8a8]">
                 Email
               </label>
               <input
@@ -1303,12 +1384,12 @@ export default function Home() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
-                className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2.5 text-base text-zinc-100 placeholder-zinc-600 outline-none transition focus:border-indigo-500 sm:text-sm"
+                className="w-full rounded-xl border border-[#262626] bg-[#1a1a1a] px-3.5 py-2.5 text-base text-white placeholder-[#737373] outline-none transition focus:border-[#8b2cf5] sm:text-sm"
               />
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-zinc-400">
+              <label className="mb-1.5 block text-xs font-medium text-[#a8a8a8]">
                 密碼（至少 6 個字元）
               </label>
               <input
@@ -1318,7 +1399,7 @@ export default function Home() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2.5 text-base text-zinc-100 placeholder-zinc-600 outline-none transition focus:border-indigo-500 sm:text-sm"
+                className="w-full rounded-xl border border-[#262626] bg-[#1a1a1a] px-3.5 py-2.5 text-base text-white placeholder-[#737373] outline-none transition focus:border-[#8b2cf5] sm:text-sm"
               />
             </div>
 
@@ -1331,7 +1412,7 @@ export default function Home() {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full rounded-xl bg-gradient-to-r from-indigo-500 via-blue-600 to-violet-600 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-950/50 transition hover:brightness-110 disabled:opacity-50"
+              className="w-full rounded-xl bg-gradient-to-r from-[#9333ea] via-[#7c3aed] to-[#6d28d9] py-2.5 text-sm font-semibold text-white shadow-lg transition hover:brightness-110 disabled:opacity-50"
             >
               {submitting ? "..." : isSignUp ? "註冊並登入" : "登入"}
             </button>
@@ -1341,7 +1422,7 @@ export default function Home() {
             <button
               type="button"
               onClick={handleInstallClick}
-              className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/80 py-2 text-xs font-medium text-indigo-400 transition hover:bg-zinc-800"
+              className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#262626] py-2 text-xs font-medium text-[#3797f0] transition hover:bg-[#323232]"
             >
               <Download className="h-3.5 w-3.5" />
               下載安裝到桌面／主畫面
@@ -1355,7 +1436,7 @@ export default function Home() {
                 setIsSignUp(!isSignUp);
                 setAuthError("");
               }}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-400 hover:text-indigo-300"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#a855f7] hover:text-white"
             >
               <UserPlus className="h-3.5 w-3.5" />
               {isSignUp ? "已有帳號？點此登入" : "還沒有帳號？免費註冊"}
@@ -1404,7 +1485,7 @@ export default function Home() {
     !mobileNotifStatus.isStandalone;
 
   return (
-    <main className="relative box-border flex h-[100dvh] w-full max-w-[100vw] overflow-hidden bg-[#09090b] pt-[max(0.25rem,env(safe-area-inset-top))] pb-[max(0.25rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] sm:px-3 sm:py-2">
+    <main className="relative box-border flex h-[100dvh] w-full max-w-[100vw] overflow-hidden bg-black pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
       {inAppBanner && (
         <div className="fixed left-1/2 top-4 z-50 w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2">
           <div
@@ -1414,10 +1495,10 @@ export default function Home() {
               if (targetBanner.type === "message" && targetBanner.senderId) {
                 handleOpenChatWithFriend(targetBanner.senderId);
               } else {
-                setSelectedUserId(null);
+                handleCloseChatToHome();
               }
             }}
-            className="flex cursor-pointer items-center gap-3 rounded-2xl border border-indigo-500/40 bg-[#181820]/95 p-3 shadow-2xl shadow-black/80 backdrop-blur-xl transition hover:border-indigo-400"
+            className="flex cursor-pointer items-center gap-3 rounded-2xl border border-[#363636] bg-[#262626]/95 p-3 shadow-2xl backdrop-blur-xl transition hover:border-[#8b2cf5]"
           >
             <Avatar
               username={inAppBanner.senderName || "新通知"}
@@ -1430,11 +1511,11 @@ export default function Home() {
                 <p className="truncate text-xs font-bold text-white">
                   {inAppBanner.senderName}
                 </p>
-                <span className="shrink-0 rounded-full bg-indigo-500/20 px-2 py-0.5 text-[10px] font-semibold text-indigo-300">
+                <span className="shrink-0 rounded-full bg-[#8b2cf5]/20 px-2 py-0.5 text-[10px] font-semibold text-[#c084fc]">
                   {inAppBanner.type === "message" ? "新訊息" : "好友邀請"}
                 </span>
               </div>
-              <p className="mt-0.5 truncate text-xs text-zinc-300">
+              <p className="mt-0.5 truncate text-xs text-[#d4d4d4]">
                 {inAppBanner.preview}
               </p>
             </div>
@@ -1444,7 +1525,7 @@ export default function Home() {
                 e.stopPropagation();
                 setInAppBanner(null);
               }}
-              className="shrink-0 rounded-full p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+              className="shrink-0 rounded-full p-1 text-[#a8a8a8] hover:text-white"
             >
               <X className="h-4 w-4" />
             </button>
@@ -1452,24 +1533,24 @@ export default function Home() {
         </div>
       )}
 
-      <div className="flex h-full w-full min-w-0 overflow-hidden rounded-2xl border border-zinc-800/80 bg-[#0c0c0f] shadow-2xl">
+      <div className="flex h-full w-full min-w-0 overflow-hidden bg-black">
         <aside
-          className={`flex min-w-0 w-full flex-col border-r border-zinc-800/80 bg-[#111114] md:w-80 lg:w-96 ${
+          className={`flex min-w-0 w-full flex-col border-r border-[#1f1f1f] bg-black md:w-80 lg:w-96 ${
             selectedUser ? "hidden md:flex" : "flex"
           }`}
         >
-          <div className="border-b border-zinc-800/80 px-3.5 py-3.5">
+          <div className="border-b border-[#1f1f1f] px-3.5 py-3.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => setShowSettingsModal(true)}
-                  className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-zinc-800 bg-zinc-900/90 text-zinc-300 transition hover:border-indigo-500/50 hover:bg-zinc-800 hover:text-white"
+                  className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#262626] text-white transition hover:bg-[#323232]"
                   title={t.settingsTitle}
                 >
                   <Settings className="h-4 w-4" />
                   {showEnableSystemNotifBar && (
-                    <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-[#111114]" />
+                    <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-black" />
                   )}
                 </button>
 
@@ -1502,7 +1583,7 @@ export default function Home() {
                     size="md"
                     ring
                   />
-                  <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-[#111114] bg-indigo-500 text-white shadow">
+                  <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-black bg-[#3797f0] text-white shadow">
                     {uploadingAvatar ? (
                       <Loader2 className="h-2.5 w-2.5 animate-spin" />
                     ) : (
@@ -1515,12 +1596,12 @@ export default function Home() {
                   <button
                     type="button"
                     onClick={() => setShowAccountSwitcher(true)}
-                    className="flex max-w-full items-center gap-1 text-left text-sm font-bold tracking-tight text-white transition hover:text-indigo-300"
+                    className="flex max-w-full items-center gap-1 text-left text-base font-bold tracking-tight text-white transition hover:text-[#c084fc]"
                   >
                     <span className="truncate">{safeCurrentUsername}</span>
-                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                    <ChevronDown className="h-4 w-4 shrink-0 text-[#a8a8a8]" />
                   </button>
-                  <p className="truncate text-[10px] text-zinc-500">
+                  <p className="truncate text-[11px] text-[#8e8e8e]">
                     {t.longPressHint}
                   </p>
                 </div>
@@ -1530,19 +1611,19 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={() => setShowSettingsModal(true)}
-                  className="relative rounded-full p-2 text-zinc-400 transition hover:bg-zinc-800 hover:text-indigo-300"
+                  className="relative rounded-full p-2 text-white transition hover:bg-[#1a1a1a]"
                   title="手機系統通知設定"
                 >
                   <Bell
                     className={`h-4 w-4 ${
                       mobileNotifStatus.permission === "granted" &&
                       settings.notificationsEnabled
-                        ? "text-indigo-400"
-                        : "text-zinc-500"
+                        ? "text-[#a855f7]"
+                        : "text-[#8e8e8e]"
                     }`}
                   />
                   {totalUnreadMessages > 0 && (
-                    <span className="absolute right-1 top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white">
+                    <span className="absolute right-1 top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#ff3040] px-1 text-[9px] font-bold text-white">
                       {totalUnreadMessages > 99 ? "99+" : totalUnreadMessages}
                     </span>
                   )}
@@ -1551,7 +1632,7 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={toggleFullscreen}
-                  className="rounded-full p-2 text-zinc-400 transition hover:bg-zinc-800 hover:text-indigo-300"
+                  className="rounded-full p-2 text-white transition hover:bg-[#1a1a1a]"
                   title={isFullscreen ? "退出全螢幕" : "進入全螢幕"}
                 >
                   {isFullscreen ? (
@@ -1565,7 +1646,7 @@ export default function Home() {
                   <button
                     type="button"
                     onClick={handleInstallClick}
-                    className="rounded-full p-2 text-indigo-400 transition hover:bg-zinc-800"
+                    className="rounded-full p-2 text-[#3797f0] transition hover:bg-[#1a1a1a]"
                   >
                     <Download className="h-4 w-4" />
                   </button>
@@ -1574,7 +1655,7 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="rounded-full p-2 text-zinc-400 transition hover:bg-zinc-800 hover:text-rose-400"
+                  className="rounded-full p-2 text-[#a8a8a8] transition hover:bg-[#1a1a1a] hover:text-rose-400"
                 >
                   <LogOut className="h-4 w-4" />
                 </button>
@@ -1582,24 +1663,24 @@ export default function Home() {
             </div>
 
             {avatarMessage && (
-              <p className="mt-2 rounded-lg bg-zinc-900 px-2.5 py-1 text-[11px] text-indigo-300">
+              <p className="mt-2 rounded-lg bg-[#262626] px-2.5 py-1 text-[11px] text-[#c084fc]">
                 {avatarMessage}
               </p>
             )}
           </div>
 
           {showEnableSystemNotifBar && (
-            <div className="flex items-center justify-between gap-2 border-b border-indigo-500/25 bg-indigo-950/35 px-3.5 py-2.5">
+            <div className="flex items-center justify-between gap-2 border-b border-[#262626] bg-[#141414] px-3.5 py-2.5">
               <div className="flex min-w-0 items-center gap-2">
-                <Smartphone className="h-4 w-4 shrink-0 text-indigo-400" />
-                <p className="truncate text-xs font-medium text-indigo-200">
+                <Smartphone className="h-4 w-4 shrink-0 text-[#3797f0]" />
+                <p className="truncate text-xs font-medium text-[#e5e5e5]">
                   開啟手機系統通知，關閉軟體也能收訊息
                 </p>
               </div>
               <button
                 type="button"
                 onClick={handleEnableMobileNotifications}
-                className="shrink-0 rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white shadow transition hover:bg-indigo-500"
+                className="shrink-0 rounded-lg bg-[#3797f0] px-2.5 py-1 text-xs font-semibold text-white shadow transition hover:brightness-110"
               >
                 立即允許
               </button>
@@ -1607,7 +1688,7 @@ export default function Home() {
           )}
 
           {showIOSAddToHomeHint && (
-            <div className="flex items-center gap-2 border-b border-amber-500/20 bg-amber-950/25 px-3.5 py-2 text-[11px] text-amber-200">
+            <div className="flex items-center gap-2 border-b border-[#262626] bg-[#141414] px-3.5 py-2 text-[11px] text-amber-200">
               <Smartphone className="h-3.5 w-3.5 shrink-0 text-amber-400" />
               <span>
                 iPhone 請點 Safari 底部「分享」→「加入主畫面」，即可開啟手機系統通知
@@ -1615,21 +1696,21 @@ export default function Home() {
             </div>
           )}
 
-          <div className="border-b border-zinc-800/60 p-3">
+          <div className="px-3 py-2.5">
             <div className="relative flex items-center">
-              <Search className="pointer-events-none absolute left-3 h-4 w-4 text-zinc-500" />
+              <Search className="pointer-events-none absolute left-3.5 h-4 w-4 text-[#8e8e8e]" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={t.searchPlaceholder}
-                className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 py-2 pl-9 pr-8 text-base text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-indigo-500 sm:text-xs"
+                className="w-full rounded-full bg-[#262626] py-2 pl-10 pr-8 text-base text-white placeholder-[#8e8e8e] outline-none sm:text-sm"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery("")}
-                  className="absolute right-2.5 rounded-full p-0.5 text-zinc-500 hover:text-zinc-200"
+                  className="absolute right-3 rounded-full p-0.5 text-[#8e8e8e] hover:text-white"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -1640,13 +1721,13 @@ export default function Home() {
           <div className="flex-1 overflow-y-auto">
             {searchQuery.trim() ? (
               <div className="p-3">
-                <p className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                <p className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-[#8e8e8e]">
                   {t.searchResults}
                 </p>
                 {searching ? (
-                  <p className="py-6 text-center text-xs text-zinc-500">...</p>
+                  <p className="py-6 text-center text-xs text-[#8e8e8e]">...</p>
                 ) : searchResults.length === 0 ? (
-                  <p className="py-6 text-center text-xs text-zinc-500">
+                  <p className="py-6 text-center text-xs text-[#8e8e8e]">
                     「{searchQuery.trim()}」— 0
                   </p>
                 ) : (
@@ -1664,7 +1745,7 @@ export default function Home() {
                       return (
                         <div
                           key={person.id}
-                          className="flex items-center justify-between rounded-2xl border border-zinc-800/70 bg-zinc-900/50 px-3 py-2.5"
+                          className="flex items-center justify-between rounded-2xl bg-[#141414] px-3 py-2.5"
                         >
                           <div className="flex min-w-0 items-center gap-2.5">
                             <Avatar
@@ -1672,7 +1753,7 @@ export default function Home() {
                               avatarUrl={person.avatar_url}
                               size="sm"
                             />
-                            <p className="truncate text-sm font-medium text-zinc-100">
+                            <p className="truncate text-sm font-medium text-white">
                               {person.username || "用戶"}
                             </p>
                           </div>
@@ -1684,7 +1765,7 @@ export default function Home() {
                                 handleOpenChatWithFriend(person.id);
                                 setSearchQuery("");
                               }}
-                              className="rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
+                              className="rounded-lg bg-[#262626] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#323232]"
                             >
                               {t.messageBtn}
                             </button>
@@ -1692,7 +1773,7 @@ export default function Home() {
                             <button
                               type="button"
                               onClick={() => handleAcceptRequest(relation.id)}
-                              className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+                              className="rounded-lg bg-[#3797f0] px-3 py-1.5 text-xs font-semibold text-white"
                             >
                               {t.acceptBtn}
                             </button>
@@ -1702,7 +1783,7 @@ export default function Home() {
                               onClick={() =>
                                 handleRemoveFriendship(relation.id)
                               }
-                              className="rounded-lg border border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-400 hover:border-rose-500/60 hover:text-rose-300"
+                              className="rounded-lg bg-[#262626] px-2.5 py-1.5 text-xs text-[#a8a8a8] hover:text-rose-300"
                             >
                               {t.sentBtn}
                             </button>
@@ -1710,7 +1791,7 @@ export default function Home() {
                             <button
                               type="button"
                               onClick={() => handleSendFriendRequest(person.id)}
-                              className="inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-indigo-500 to-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110"
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#3797f0] px-3 py-1.5 text-xs font-semibold text-white"
                             >
                               <UserPlus className="h-3.5 w-3.5" />
                               {t.addFriendBtn}
@@ -1725,31 +1806,24 @@ export default function Home() {
             ) : (
               <>
                 {onlineFriends.length > 0 && (
-                  <div className="border-b border-zinc-800/70 px-3 py-2.5">
-                    <div className="mb-2 flex items-center justify-between px-1">
-                      <span className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-400">
-                        <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                        線上好友（{onlineFriends.length}）
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-3 overflow-x-auto pb-1">
+                  <div className="px-3 py-2">
+                    <div className="flex items-center gap-3.5 overflow-x-auto pb-1">
                       {onlineFriends.map((friend) => (
                         <button
                           key={friend.id}
                           type="button"
                           onClick={() => handleOpenChatWithFriend(friend.id)}
-                          className="group flex w-14 shrink-0 flex-col items-center gap-1 text-center"
+                          className="group flex w-16 shrink-0 flex-col items-center gap-1.5 text-center"
                         >
                           <div className="relative">
                             <Avatar
                               username={friend.username || "好友"}
                               avatarUrl={friend.avatar_url}
-                              size="md"
-                              ring={selectedUser?.id === friend.id}
+                              size="lg"
                             />
-                            <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-[#111114] bg-emerald-500" />
+                            <span className="absolute bottom-0.5 right-0.5 h-3.5 w-3.5 rounded-full border-2 border-black bg-[#1cd14f]" />
                           </div>
-                          <span className="w-full truncate text-[11px] font-medium text-zinc-300 group-hover:text-white">
+                          <span className="w-full truncate text-xs text-[#d4d4d4]">
                             {friend.username || "好友"}
                           </span>
                         </button>
@@ -1759,9 +1833,9 @@ export default function Home() {
                 )}
 
                 {incomingRequests.length > 0 && (
-                  <div className="border-b border-zinc-800/80 bg-indigo-950/15 p-3">
+                  <div className="border-y border-[#1f1f1f] bg-[#121212] p-3">
                     <div className="mb-2 flex items-center justify-between px-1">
-                      <span className="text-[11px] font-semibold text-indigo-400">
+                      <span className="text-xs font-semibold text-[#3797f0]">
                         {t.friendRequests}（{incomingRequests.length}）
                       </span>
                     </div>
@@ -1772,7 +1846,7 @@ export default function Home() {
                         return (
                           <div
                             key={req.id}
-                            className="flex items-center justify-between rounded-2xl border border-indigo-500/20 bg-zinc-900/80 px-3 py-2"
+                            className="flex items-center justify-between rounded-2xl bg-[#1a1a1a] px-3 py-2"
                           >
                             <div className="flex min-w-0 items-center gap-2.5">
                               <Avatar
@@ -1780,7 +1854,7 @@ export default function Home() {
                                 avatarUrl={sender.avatar_url}
                                 size="sm"
                               />
-                              <p className="truncate text-xs font-semibold text-zinc-100">
+                              <p className="truncate text-xs font-semibold text-white">
                                 {sender.username || "用戶"}
                               </p>
                             </div>
@@ -1788,7 +1862,7 @@ export default function Home() {
                               <button
                                 type="button"
                                 onClick={() => handleAcceptRequest(req.id)}
-                                className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-500"
+                                className="inline-flex items-center gap-1 rounded-lg bg-[#3797f0] px-2.5 py-1 text-xs font-semibold text-white"
                               >
                                 <Check className="h-3 w-3" />
                                 {t.acceptBtn}
@@ -1796,7 +1870,7 @@ export default function Home() {
                               <button
                                 type="button"
                                 onClick={() => handleRemoveFriendship(req.id)}
-                                className="rounded-lg bg-zinc-800 p-1 text-zinc-400 hover:text-rose-300"
+                                className="rounded-lg bg-[#262626] p-1 text-[#a8a8a8] hover:text-rose-300"
                               >
                                 <X className="h-3.5 w-3.5" />
                               </button>
@@ -1808,15 +1882,15 @@ export default function Home() {
                   </div>
                 )}
 
-                <div className="p-2">
+                <div className="px-2 py-1">
                   <div className="mb-1 flex items-center justify-between px-2 py-1.5">
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-semibold text-zinc-400">
-                        {t.messagesHeader}（{friends.length} {t.friendsUnit}）
+                      <span className="text-sm font-bold text-white">
+                        {t.messagesHeader}
                       </span>
                       {totalUnreadMessages > 0 && (
-                        <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-[10px] font-bold text-white shadow-sm">
-                          {totalUnreadMessages} 則新訊息
+                        <span className="rounded-full bg-[#3797f0] px-2 py-0.5 text-[10px] font-bold text-white">
+                          {totalUnreadMessages}
                         </span>
                       )}
                     </div>
@@ -1825,7 +1899,7 @@ export default function Home() {
                       <button
                         type="button"
                         onClick={handleMarkAllAsRead}
-                        className="text-[11px] font-medium text-indigo-400 transition hover:text-indigo-300"
+                        className="text-xs font-medium text-[#3797f0]"
                       >
                         全部已讀
                       </button>
@@ -1834,18 +1908,18 @@ export default function Home() {
 
                   {sortedFriends.length === 0 ? (
                     <div className="px-4 py-10 text-center">
-                      <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-zinc-900 text-zinc-500">
+                      <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#1a1a1a] text-[#8e8e8e]">
                         <Users className="h-6 w-6" />
                       </div>
-                      <p className="text-sm font-medium text-zinc-300">
+                      <p className="text-sm font-medium text-white">
                         {t.noFriendsTitle}
                       </p>
-                      <p className="mt-1 text-xs leading-relaxed text-zinc-500">
+                      <p className="mt-1 text-xs leading-relaxed text-[#8e8e8e]">
                         {t.noFriendsDesc}
                       </p>
                     </div>
                   ) : (
-                    <div className="space-y-1">
+                    <div className="space-y-0.5">
                       {sortedFriends.map((friend) => {
                         const unreadCount = unreadByFriend[friend.id] || 0;
                         const lastMsg = lastMessageByFriend[friend.id];
@@ -1863,12 +1937,10 @@ export default function Home() {
                             key={friend.id}
                             type="button"
                             onClick={() => handleOpenChatWithFriend(friend.id)}
-                            className={`flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left transition ${
+                            className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition ${
                               selectedUser?.id === friend.id
-                                ? "bg-zinc-800/90"
-                                : hasUnread
-                                ? "bg-indigo-950/20 hover:bg-zinc-900/90"
-                                : "hover:bg-zinc-900/90"
+                                ? "bg-[#1a1a1a]"
+                                : "hover:bg-[#121212]"
                             }`}
                           >
                             <div className="relative shrink-0">
@@ -1876,14 +1948,9 @@ export default function Home() {
                                 username={friend.username || "好友"}
                                 avatarUrl={friend.avatar_url}
                                 size="md"
-                                ring={hasUnread || selectedUser?.id === friend.id}
                               />
-                              {hasUnread ? (
-                                <span className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 border-[#111114] bg-indigo-500" />
-                              ) : (
-                                isOnline && (
-                                  <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-[#111114] bg-emerald-500" />
-                                )
+                              {isOnline && (
+                                <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-black bg-[#1cd14f]" />
                               )}
                             </div>
 
@@ -1894,19 +1961,19 @@ export default function Home() {
                                     className={`truncate text-sm ${
                                       hasUnread
                                         ? "font-bold text-white"
-                                        : "font-semibold text-zinc-100"
+                                        : "font-medium text-white"
                                     }`}
                                   >
                                     {friend.username || "好友"}
                                   </p>
-                                  <UserCheck className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
+                                  <UserCheck className="h-3.5 w-3.5 shrink-0 text-[#3797f0]" />
                                 </div>
                                 {lastMsg?.created_at && (
                                   <span
-                                    className={`shrink-0 text-[10px] ${
+                                    className={`shrink-0 text-[11px] ${
                                       hasUnread
-                                        ? "font-semibold text-indigo-300"
-                                        : "text-zinc-500"
+                                        ? "font-semibold text-white"
+                                        : "text-[#8e8e8e]"
                                     }`}
                                   >
                                     {formatShortTime(lastMsg.created_at)}
@@ -1918,17 +1985,15 @@ export default function Home() {
                                 <p
                                   className={`truncate text-xs ${
                                     hasUnread
-                                      ? "font-semibold text-zinc-200"
-                                      : "text-zinc-500"
+                                      ? "font-semibold text-white"
+                                      : "text-[#8e8e8e]"
                                   }`}
                                 >
                                   {lastPreviewText}
                                 </p>
 
                                 {hasUnread && (
-                                  <span className="flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-indigo-500 to-violet-600 px-1.5 text-[11px] font-bold text-white shadow-sm">
-                                    {unreadCount > 99 ? "99+" : unreadCount}
-                                  </span>
+                                  <span className="flex h-2.5 w-2.5 shrink-0 rounded-full bg-[#3797f0]" />
                                 )}
                               </div>
                             </div>
@@ -1944,7 +2009,7 @@ export default function Home() {
         </aside>
 
         <section
-          className={`h-full min-w-0 flex-1 overflow-hidden ${
+          className={`h-full min-w-0 flex-1 overflow-hidden bg-black ${
             selectedUser
               ? "flex flex-col"
               : "hidden md:flex md:items-center md:justify-center"
@@ -1958,21 +2023,21 @@ export default function Home() {
               friends={friends}
               settings={settings}
               isReceiverOnline={Boolean(onlineUserIds[selectedUser.id])}
-              onBack={() => setSelectedUserId(null)}
+              onBack={handleCloseChatToHome}
               onMessagesRead={handleChatMessagesRead}
               onMessageSent={handleChatMessageSent}
             />
           ) : (
             <div className="text-center">
-              <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-full border border-zinc-800 bg-zinc-900/60 text-indigo-400">
+              <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-full border border-[#262626] bg-[#121212] text-white">
                 <MessageCircle className="h-8 w-8" />
               </div>
-              <p className="text-base font-semibold text-zinc-200">
+              <p className="text-base font-semibold text-white">
                 {t.yourMessagesTitle}
               </p>
-              <p className="mt-1 text-xs text-zinc-500">{t.yourMessagesDesc}</p>
+              <p className="mt-1 text-xs text-[#8e8e8e]">{t.yourMessagesDesc}</p>
               {totalUnreadMessages > 0 && (
-                <p className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-3.5 py-1 text-xs font-medium text-indigo-300">
+                <p className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#262626] px-3.5 py-1 text-xs font-medium text-[#3797f0]">
                   <BellRing className="h-3.5 w-3.5" />
                   目前有 {totalUnreadMessages} 則未讀新訊息
                 </p>
@@ -1984,40 +2049,40 @@ export default function Home() {
 
       {showSettingsModal && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center sm:p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 backdrop-blur-sm sm:items-center sm:p-4"
           onClick={() => setShowSettingsModal(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-t-3xl border border-zinc-800 bg-[#16161c] p-5 shadow-2xl sm:rounded-3xl"
+            className="w-full max-w-md rounded-t-3xl bg-[#262626] p-5 shadow-2xl sm:rounded-3xl"
           >
-            <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-zinc-700 sm:hidden" />
+            <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-[#454545] sm:hidden" />
 
             <div className="mb-4 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-400">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#363636] text-white">
                   <Settings className="h-5 w-5" />
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-white">
                     {t.settingsTitle}
                   </h3>
-                  <p className="text-xs text-zinc-400">{t.settingsSubtitle}</p>
+                  <p className="text-xs text-[#a8a8a8]">{t.settingsSubtitle}</p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setShowSettingsModal(false)}
-                className="rounded-full p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                className="rounded-full p-1.5 text-[#a8a8a8] hover:text-white"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
             <div className="max-h-[72dvh] space-y-4 overflow-y-auto pr-0.5">
-              <div className="rounded-2xl border border-zinc-800/80 bg-zinc-900/60 p-3.5">
-                <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold text-zinc-200">
-                  <Globe className="h-4 w-4 text-indigo-400" />
+              <div className="rounded-2xl bg-[#1a1a1a] p-3.5">
+                <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold text-white">
+                  <Globe className="h-4 w-4 text-[#3797f0]" />
                   <span>{t.languageLabel}</span>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
@@ -2028,31 +2093,29 @@ export default function Home() {
                         key={opt.code}
                         type="button"
                         onClick={() => updateSettings({ language: opt.code })}
-                        className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                        className={`flex items-center justify-between rounded-xl px-3 py-2 text-xs font-medium transition ${
                           active
-                            ? "border-indigo-500 bg-indigo-600/20 text-white"
-                            : "border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:text-zinc-200"
+                            ? "bg-[#3797f0] text-white"
+                            : "bg-[#262626] text-[#a8a8a8] hover:text-white"
                         }`}
                       >
                         <span>{opt.label}</span>
-                        {active && (
-                          <Check className="h-3.5 w-3.5 text-indigo-400" />
-                        )}
+                        {active && <Check className="h-3.5 w-3.5" />}
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              <div className="divide-y divide-zinc-800/80 rounded-2xl border border-zinc-800/80 bg-zinc-900/60">
+              <div className="divide-y divide-[#2c2c2c] rounded-2xl bg-[#1a1a1a]">
                 <div className="flex items-center justify-between p-3.5">
                   <div className="flex items-center gap-3">
-                    <Smartphone className="h-4 w-4 shrink-0 text-indigo-400" />
+                    <Smartphone className="h-4 w-4 shrink-0 text-[#3797f0]" />
                     <div>
-                      <p className="text-xs font-semibold text-zinc-100">
+                      <p className="text-xs font-semibold text-white">
                         手機系統通知（支援背景推播）
                       </p>
-                      <p className="text-[11px] text-zinc-500">
+                      <p className="text-[11px] text-[#8e8e8e]">
                         {mobileNotifStatus.permission === "granted"
                           ? "已授權，即使關閉軟體仍可推播至手機通知列"
                           : mobileNotifStatus.permission === "denied"
@@ -2073,8 +2136,8 @@ export default function Home() {
                     }
                     className={`relative h-6 w-11 shrink-0 rounded-full transition ${
                       settings.notificationsEnabled
-                        ? "bg-indigo-600"
-                        : "bg-zinc-700"
+                        ? "bg-[#3797f0]"
+                        : "bg-[#454545]"
                     }`}
                   >
                     <span
@@ -2087,12 +2150,12 @@ export default function Home() {
 
                 <div className="flex items-center justify-between p-3.5">
                   <div className="flex items-center gap-3">
-                    <Volume2 className="h-4 w-4 shrink-0 text-indigo-400" />
+                    <Volume2 className="h-4 w-4 shrink-0 text-[#3797f0]" />
                     <div>
-                      <p className="text-xs font-semibold text-zinc-100">
+                      <p className="text-xs font-semibold text-white">
                         {t.soundLabel}
                       </p>
-                      <p className="text-[11px] text-zinc-500">{t.soundDesc}</p>
+                      <p className="text-[11px] text-[#8e8e8e]">{t.soundDesc}</p>
                     </div>
                   </div>
                   <button
@@ -2101,7 +2164,7 @@ export default function Home() {
                       updateSettings({ soundEnabled: !settings.soundEnabled })
                     }
                     className={`relative h-6 w-11 shrink-0 rounded-full transition ${
-                      settings.soundEnabled ? "bg-indigo-600" : "bg-zinc-700"
+                      settings.soundEnabled ? "bg-[#3797f0]" : "bg-[#454545]"
                     }`}
                   >
                     <span
@@ -2114,12 +2177,12 @@ export default function Home() {
 
                 <div className="flex items-center justify-between p-3.5">
                   <div className="flex items-center gap-3">
-                    <Send className="h-4 w-4 shrink-0 text-indigo-400" />
+                    <Send className="h-4 w-4 shrink-0 text-[#3797f0]" />
                     <div>
-                      <p className="text-xs font-semibold text-zinc-100">
+                      <p className="text-xs font-semibold text-white">
                         發送訊息提示音
                       </p>
-                      <p className="text-[11px] text-zinc-500">
+                      <p className="text-[11px] text-[#8e8e8e]">
                         成功送出訊息或媒體時播放輕快提示音
                       </p>
                     </div>
@@ -2133,8 +2196,8 @@ export default function Home() {
                     }
                     className={`relative h-6 w-11 shrink-0 rounded-full transition ${
                       settings.sendSoundEnabled
-                        ? "bg-indigo-600"
-                        : "bg-zinc-700"
+                        ? "bg-[#3797f0]"
+                        : "bg-[#454545]"
                     }`}
                   >
                     <span
@@ -2147,12 +2210,12 @@ export default function Home() {
 
                 <div className="flex items-center justify-between p-3.5">
                   <div className="flex items-center gap-3">
-                    <CheckCheck className="h-4 w-4 shrink-0 text-indigo-400" />
+                    <CheckCheck className="h-4 w-4 shrink-0 text-[#3797f0]" />
                     <div>
-                      <p className="text-xs font-semibold text-zinc-100">
+                      <p className="text-xs font-semibold text-white">
                         {t.readReceiptsLabel}
                       </p>
-                      <p className="text-[11px] text-zinc-500">
+                      <p className="text-[11px] text-[#8e8e8e]">
                         {t.readReceiptsDesc}
                       </p>
                     </div>
@@ -2166,8 +2229,8 @@ export default function Home() {
                     }
                     className={`relative h-6 w-11 shrink-0 rounded-full transition ${
                       settings.readReceiptsEnabled
-                        ? "bg-indigo-600"
-                        : "bg-zinc-700"
+                        ? "bg-[#3797f0]"
+                        : "bg-[#454545]"
                     }`}
                   >
                     <span
@@ -2182,7 +2245,7 @@ export default function Home() {
                   <button
                     type="button"
                     onClick={handleSendTestNotification}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-indigo-500/30 bg-indigo-500/15 py-2.5 text-xs font-semibold text-indigo-300 transition hover:bg-indigo-500/25"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#262626] py-2.5 text-xs font-semibold text-[#3797f0] transition hover:bg-[#323232]"
                   >
                     <BellRing className="h-3.5 w-3.5" />
                     <span>發送測試手機系統通知</span>
@@ -2190,9 +2253,9 @@ export default function Home() {
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-zinc-800/80 bg-zinc-900/60 p-3.5">
-                <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold text-zinc-200">
-                  <Type className="h-4 w-4 text-indigo-400" />
+              <div className="rounded-2xl bg-[#1a1a1a] p-3.5">
+                <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold text-white">
+                  <Type className="h-4 w-4 text-[#3797f0]" />
                   <span>{t.fontSizeLabel}</span>
                 </div>
                 <div className="grid grid-cols-3 gap-2">
@@ -2209,10 +2272,10 @@ export default function Home() {
                         key={item.id}
                         type="button"
                         onClick={() => updateSettings({ fontSize: item.id })}
-                        className={`rounded-xl border py-2 text-xs font-medium transition ${
+                        className={`rounded-xl py-2 text-xs font-medium transition ${
                           active
-                            ? "border-indigo-500 bg-indigo-600/20 text-white"
-                            : "border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:text-zinc-200"
+                            ? "bg-[#3797f0] text-white"
+                            : "bg-[#262626] text-[#a8a8a8] hover:text-white"
                         }`}
                       >
                         {item.label}
@@ -2228,7 +2291,7 @@ export default function Home() {
                   setShowSettingsModal(false);
                   setShowAccountSwitcher(true);
                 }}
-                className="flex w-full items-center justify-center gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/90 py-3 text-xs font-semibold text-indigo-300 transition hover:bg-zinc-800"
+                className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#1a1a1a] py-3 text-xs font-semibold text-white transition hover:bg-[#323232]"
               >
                 <Users className="h-4 w-4" />
                 <span>{t.switchAccountBtn}</span>
@@ -2240,26 +2303,26 @@ export default function Home() {
 
       {showAccountSwitcher && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm sm:items-center sm:p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 backdrop-blur-sm sm:items-center sm:p-4"
           onClick={() => setShowAccountSwitcher(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-t-3xl border border-zinc-800 bg-[#16161c] p-5 shadow-2xl sm:rounded-3xl"
+            className="w-full max-w-md rounded-t-3xl bg-[#262626] p-5 shadow-2xl sm:rounded-3xl"
           >
-            <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-zinc-700 sm:hidden" />
+            <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-[#454545] sm:hidden" />
 
             <div className="mb-4 flex items-center justify-between">
               <div>
                 <h3 className="text-base font-bold text-white">切換帳戶</h3>
-                <p className="text-xs text-zinc-400">
+                <p className="text-xs text-[#a8a8a8]">
                   點選已登入的帳戶即可立即切換身分
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowAccountSwitcher(false)}
-                className="rounded-full p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                className="rounded-full p-1.5 text-[#a8a8a8] hover:text-white"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -2276,10 +2339,10 @@ export default function Home() {
                     type="button"
                     onClick={() => handleSwitchAccount(acc)}
                     disabled={Boolean(switchingAccountId)}
-                    className={`flex w-full items-center justify-between rounded-2xl border px-3.5 py-3 text-left transition ${
+                    className={`flex w-full items-center justify-between rounded-2xl px-3.5 py-3 text-left transition ${
                       isActive
-                        ? "border-indigo-500/40 bg-indigo-500/10"
-                        : "border-zinc-800/80 bg-zinc-900/60 hover:bg-zinc-800/80"
+                        ? "bg-[#363636]"
+                        : "bg-[#1a1a1a] hover:bg-[#323232]"
                     }`}
                   >
                     <div className="flex min-w-0 items-center gap-3">
@@ -2290,11 +2353,11 @@ export default function Home() {
                         ring={isActive}
                       />
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-zinc-100">
+                        <p className="truncate text-sm font-semibold text-white">
                           {acc.username || "帳戶"}
                         </p>
                         {acc.email && (
-                          <p className="truncate text-xs text-zinc-500">
+                          <p className="truncate text-xs text-[#8e8e8e]">
                             {acc.email}
                           </p>
                         )}
@@ -2302,13 +2365,13 @@ export default function Home() {
                     </div>
 
                     {isSwitching ? (
-                      <Loader2 className="h-5 w-5 shrink-0 animate-spin text-indigo-400" />
+                      <Loader2 className="h-5 w-5 shrink-0 animate-spin text-[#3797f0]" />
                     ) : isActive ? (
-                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-indigo-500 text-white">
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#3797f0] text-white">
                         <Check className="h-3.5 w-3.5" />
                       </span>
                     ) : (
-                      <span className="h-5 w-5 shrink-0 rounded-full border border-zinc-700" />
+                      <span className="h-5 w-5 shrink-0 rounded-full border border-[#525252]" />
                     )}
                   </button>
                 );
@@ -2317,38 +2380,36 @@ export default function Home() {
               <button
                 type="button"
                 onClick={handleStartAddAccount}
-                className="flex w-full items-center gap-3 rounded-2xl border border-dashed border-zinc-800 px-3.5 py-3 text-left transition hover:border-indigo-500/50 hover:bg-zinc-900/80"
+                className="flex w-full items-center gap-3 rounded-2xl bg-[#1a1a1a] px-3.5 py-3 text-left transition hover:bg-[#323232]"
               >
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-zinc-700 bg-zinc-900 text-zinc-200">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#262626] text-white">
                   <Plus className="h-5 w-5" />
                 </div>
                 <div>
-                  <p className="text-sm font-semibold text-zinc-100">
-                    新增帳戶
-                  </p>
-                  <p className="text-xs text-zinc-500">
+                  <p className="text-sm font-semibold text-white">新增帳戶</p>
+                  <p className="text-xs text-[#8e8e8e]">
                     登入現有帳戶或註冊新的個人檔案
                   </p>
                 </div>
               </button>
             </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-2 border-t border-zinc-800/80 pt-3">
+            <div className="mt-4 grid grid-cols-2 gap-2 border-t border-[#363636] pt-3">
               <button
                 type="button"
                 onClick={() => {
                   setShowAccountSwitcher(false);
                   avatarInputRef.current?.click();
                 }}
-                className="flex items-center justify-center gap-1.5 rounded-xl bg-zinc-900 py-2.5 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800"
+                className="flex items-center justify-center gap-1.5 rounded-xl bg-[#1a1a1a] py-2.5 text-xs font-medium text-white transition hover:bg-[#323232]"
               >
-                <Camera className="h-3.5 w-3.5 text-indigo-400" />
+                <Camera className="h-3.5 w-3.5 text-[#3797f0]" />
                 更換目前頭像
               </button>
               <button
                 type="button"
                 onClick={handleLogout}
-                className="flex items-center justify-center gap-1.5 rounded-xl bg-zinc-900 py-2.5 text-xs font-medium text-rose-400 transition hover:bg-rose-950/40"
+                className="flex items-center justify-center gap-1.5 rounded-xl bg-[#1a1a1a] py-2.5 text-xs font-medium text-[#ff4d4f] transition hover:bg-[#323232]"
               >
                 <LogOut className="h-3.5 w-3.5" />
                 登出此帳戶
