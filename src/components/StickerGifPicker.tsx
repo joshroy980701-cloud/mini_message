@@ -2,14 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  CloudCheck,
+  CheckCircle2,
   Film,
   Loader2,
   Plus,
   Search,
   Smile,
+  SmilePlus,
   Sparkles,
-  Sticker,
   Trash2,
   X,
 } from "lucide-react";
@@ -59,12 +59,10 @@ export default function StickerGifPicker({
   const [category, setCategory] = useState<CategoryFilter>("all");
   const [sendEmojiAsLargeSticker, setSendEmojiAsLargeSticker] = useState(false);
 
-  // 線上 GIF 搜尋狀態
   const [gifQuery, setGifQuery] = useState("");
   const [onlineGifs, setOnlineGifs] = useState<OnlineGifResult[]>([]);
   const [loadingGifs, setLoadingGifs] = useState(false);
 
-  // 帳號永久同步的自訂 GIF 狀態
   const [myStickers, setMyStickers] = useState<UserSticker[]>([]);
   const [loadingMyStickers, setLoadingMyStickers] = useState(true);
   const [uploadingGif, setUploadingGif] = useState(false);
@@ -84,7 +82,6 @@ export default function StickerGifPicker({
   useEffect(() => {
     loadAccountStickers();
 
-    // 監聽同帳號跨裝置即時新增／刪除自訂 GIF
     const channel = supabase
       .channel(`user-stickers-${currentUserId}`)
       .on(
@@ -106,7 +103,6 @@ export default function StickerGifPicker({
     };
   }, [currentUserId, loadAccountStickers]);
 
-  // 載入與搜尋線上 GIF
   useEffect(() => {
     if (activeTab !== "gif") return;
     let active = true;
@@ -170,7 +166,6 @@ export default function StickerGifPicker({
 
   return (
     <div className="border-t border-zinc-800/90 bg-[#141419] px-3 pb-3 pt-2.5">
-      {/* 頂部切換列：線上 Emoji / 線上貼圖 / 線上 GIF / 我的 GIF（帳號同步） */}
       <div className="mb-2.5 flex items-center justify-between gap-1.5">
         <div className="flex flex-1 items-center gap-1 overflow-x-auto">
           <button
@@ -195,7 +190,7 @@ export default function StickerGifPicker({
                 : "bg-zinc-900 text-zinc-400 hover:text-zinc-200"
             }`}
           >
-            <Sticker className="h-3.5 w-3.5" />
+            <SmilePlus className="h-3.5 w-3.5" />
             <span>線上貼圖</span>
           </button>
 
@@ -240,7 +235,6 @@ export default function StickerGifPicker({
         </button>
       </div>
 
-      {/* 子分類過濾列（線上 Emoji 與線上貼圖共用） */}
       {(activeTab === "emoji" || activeTab === "sticker") && (
         <div className="mb-2 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1 overflow-x-auto">
@@ -278,7 +272,6 @@ export default function StickerGifPicker({
         </div>
       )}
 
-      {/* 分頁 1：線上 Emoji（Google Noto Animated Emoji + 備援向量） */}
       {activeTab === "emoji" && (
         <div className="grid max-h-52 grid-cols-6 gap-1.5 overflow-y-auto pr-0.5 sm:grid-cols-8">
           {filteredEmojis.map((item) => (
@@ -316,7 +309,6 @@ export default function StickerGifPicker({
         </div>
       )}
 
-      {/* 分頁 2：線上貼圖 */}
       {activeTab === "sticker" && (
         <div className="grid max-h-52 grid-cols-4 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-6">
           {filteredStickers.map((item) => (
@@ -352,7 +344,6 @@ export default function StickerGifPicker({
         </div>
       )}
 
-      {/* 分頁 3：線上 GIF（支援即時關鍵字搜尋） */}
       {activeTab === "gif" && (
         <div>
           <div className="relative mb-2 flex items-center">
@@ -417,12 +408,11 @@ export default function StickerGifPicker({
         </div>
       )}
 
-      {/* 分頁 4：我的 GIF（保留新增上傳 GIF 功能 + 帳號永久雲端同步） */}
       {activeTab === "my_gif" && (
         <div>
           <div className="mb-2 flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-[11px] text-emerald-400">
-              <CloudCheck className="h-3.5 w-3.5 shrink-0" />
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
               <span>已永久同步至目前帳號</span>
             </div>
 
