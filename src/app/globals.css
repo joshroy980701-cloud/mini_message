@@ -9,6 +9,13 @@
     -webkit-user-select: none;
     user-select: none;
     -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background-color: #000000;
+    color: #ffffff;
+    overscroll-behavior-y: none;
   }
 
   input,
@@ -18,5 +25,15 @@
     -webkit-user-select: text !important;
     user-select: text !important;
     -webkit-touch-callout: default !important;
+  }
+
+  /* 隱藏捲軸線條但保留流暢滑動 */
+  *::-webkit-scrollbar {
+    display: none;
+  }
+
+  * {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
   }
 }
