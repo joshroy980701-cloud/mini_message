@@ -77,7 +77,20 @@ interface InAppNotificationBanner {
   createdAt: string;
 }
 
+interface HomeSnapshotCache {
+  user: Profile;
+  friends: Profile[];
+  friendships: Friendship[];
+  incomingProfiles: Record<string, Profile>;
+  unreadByFriend: Record<string, number>;
+  lastMessageByFriend: Record<string, Message>;
+}
+
 type CategoryFilter = "all" | "online" | "unread";
+
+const HOME_CACHE_PREFIX = "mini_msg_home_cache_v1_";
+const MESSAGE_PREVIEW_COLUMNS =
+  "id, sender_id, receiver_id, content, file_url, file_type, file_name, read_at, is_unsent, deleted_by, created_at";
 
 const LANGUAGE_OPTIONS: { code: AppLanguage; label: string }[] = [
   { code: "zh-TW", label: "繁體中文" },
@@ -85,6 +98,29 @@ const LANGUAGE_OPTIONS: { code: AppLanguage; label: string }[] = [
   { code: "en", label: "English" },
   { code: "ja", label: "日本語" },
 ];
+
+function readHomeSnapshot(userId: string): HomeSnapshotCache | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(`${HOME_CACHE_PREFIX}${userId}`);
+    if (!raw) return null;
+    return JSON.parse(raw) as HomeSnapshotCache;
+  } catch {
+    return null;
+  }
+}
+
+function writeHomeSnapshot(userId: string, snapshot: HomeSnapshotCache) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      `${HOME_CACHE_PREFIX}${userId}`,
+      JSON.stringify(snapshot)
+    );
+  } catch {
+    // 忽略儲存空間限制
+  }
+}
 
 function isDeletedForUser(deletedBy: unknown, userId: string): boolean {
   return Array.isArray(deletedBy) && deletedBy.includes(userId);
@@ -223,6 +259,7 @@ export default function Home() {
   const showAccountSwitcherRef = useRef(false);
   const isAddingAccountRef = useRef(false);
   const hasPushedChatHistoryRef = useRef(false);
+  const activeLoadingUidRef = useRef<string | null>(null);
 
   const friendsRef = useRef<Profile[]>([]);
   const incomingProfilesRef = useRef<Record<string, Profile>>({});
@@ -286,7 +323,7 @@ export default function Home() {
     if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
     bannerTimerRef.current = setTimeout(() => {
       setInAppBanner((prev) => (prev?.id === banner.id ? null : prev));
-    }, 3600);
+    }, 3200);
   }, []);
 
   const showSystemToast = useCallback(
@@ -546,83 +583,98 @@ export default function Home() {
     }
   };
 
-  const syncFriendData = useCallback(async (userId: string) => {
-    const [{ data: rows }, { data: recentMsgs }] = await Promise.all([
-      supabase
-        .from("friendships")
-        .select("*")
-        .or(`requester_id.eq.${userId},addressee_id.eq.${userId}`)
-        .order("created_at", { ascending: false }),
-      supabase
-        .from("messages")
-        .select("*")
-        .or(`sender_id.eq.${userId},receiver_id.eq.${userId}`)
-        .order("created_at", { ascending: false })
-        .limit(400),
-    ]);
+  const syncFriendData = useCallback(
+    async (userId: string, profileForCache?: Profile | null) => {
+      const [{ data: rows }, { data: recentMsgs }] = await Promise.all([
+        supabase
+          .from("friendships")
+          .select("id, requester_id, addressee_id, status, created_at")
+          .or(`requester_id.eq.${userId},addressee_id.eq.${userId}`)
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("messages")
+          .select(MESSAGE_PREVIEW_COLUMNS)
+          .or(`sender_id.eq.${userId},receiver_id.eq.${userId}`)
+          .order("created_at", { ascending: false })
+          .limit(150),
+      ]);
 
-    const list = (rows as Friendship[]) || [];
-    setFriendships(list);
+      const list = (rows as Friendship[]) || [];
+      setFriendships(list);
 
-    const acceptedFriendIds = list
-      .filter((f) => f.status === "accepted")
-      .map((f) => (f.requester_id === userId ? f.addressee_id : f.requester_id));
+      const acceptedFriendIds = list
+        .filter((f) => f.status === "accepted")
+        .map((f) =>
+          f.requester_id === userId ? f.addressee_id : f.requester_id
+        );
 
-    const incomingRequesterIds = list
-      .filter((f) => f.status === "pending" && f.addressee_id === userId)
-      .map((f) => f.requester_id);
+      const incomingRequesterIds = list
+        .filter((f) => f.status === "pending" && f.addressee_id === userId)
+        .map((f) => f.requester_id);
 
-    const allIds = Array.from(
-      new Set([...acceptedFriendIds, ...incomingRequesterIds])
-    );
-
-    if (allIds.length === 0) {
-      setFriends([]);
-      setIncomingProfiles({});
-    } else {
-      const { data: profileRows } = await supabase
-        .from("profiles")
-        .select("*")
-        .in("id", allIds);
-
-      const profileMap: Record<string, Profile> = {};
-      ((profileRows as Profile[]) || []).forEach((p) => {
-        profileMap[p.id] = p;
-      });
-
-      setFriends(
-        acceptedFriendIds
-          .map((id) => profileMap[id])
-          .filter((p): p is Profile => Boolean(p))
+      const allIds = Array.from(
+        new Set([...acceptedFriendIds, ...incomingRequesterIds])
       );
-      setIncomingProfiles(profileMap);
-    }
 
-    const unreadMap: Record<string, number> = {};
-    const latestMap: Record<string, Message> = {};
-    const msgList = (recentMsgs as Message[]) || [];
+      let nextFriends: Profile[] = [];
+      let nextIncomingProfiles: Record<string, Profile> = {};
 
-    for (const msg of msgList) {
-      if (msg.is_unsent || isDeletedForUser(msg.deleted_by, userId)) continue;
-      const peerId =
-        msg.sender_id === userId ? msg.receiver_id : msg.sender_id;
+      if (allIds.length > 0) {
+        const { data: profileRows } = await supabase
+          .from("profiles")
+          .select("id, username, avatar_url, updated_at")
+          .in("id", allIds);
 
-      if (!latestMap[peerId]) {
-        latestMap[peerId] = msg;
+        ((profileRows as Profile[]) || []).forEach((p) => {
+          nextIncomingProfiles[p.id] = p;
+        });
+
+        nextFriends = acceptedFriendIds
+          .map((id) => nextIncomingProfiles[id])
+          .filter((p): p is Profile => Boolean(p));
       }
 
-      if (
-        msg.receiver_id === userId &&
-        !msg.read_at &&
-        selectedUserIdRef.current !== msg.sender_id
-      ) {
-        unreadMap[msg.sender_id] = (unreadMap[msg.sender_id] || 0) + 1;
-      }
-    }
+      setFriends(nextFriends);
+      setIncomingProfiles(nextIncomingProfiles);
 
-    setUnreadByFriend(unreadMap);
-    setLastMessageByFriend(latestMap);
-  }, []);
+      const unreadMap: Record<string, number> = {};
+      const latestMap: Record<string, Message> = {};
+      const msgList = (recentMsgs as Message[]) || [];
+
+      for (const msg of msgList) {
+        if (msg.is_unsent || isDeletedForUser(msg.deleted_by, userId)) continue;
+        const peerId =
+          msg.sender_id === userId ? msg.receiver_id : msg.sender_id;
+
+        if (!latestMap[peerId]) {
+          latestMap[peerId] = msg;
+        }
+
+        if (
+          msg.receiver_id === userId &&
+          !msg.read_at &&
+          selectedUserIdRef.current !== msg.sender_id
+        ) {
+          unreadMap[msg.sender_id] = (unreadMap[msg.sender_id] || 0) + 1;
+        }
+      }
+
+      setUnreadByFriend(unreadMap);
+      setLastMessageByFriend(latestMap);
+
+      if (profileForCache) {
+        writeHomeSnapshot(userId, {
+          user: profileForCache,
+          friends: nextFriends,
+          friendships: list,
+          incomingProfiles: nextIncomingProfiles,
+          unreadByFriend: unreadMap,
+          lastMessageByFriend: latestMap,
+        });
+      }
+    },
+    []
+  );
 
   const handleChatMessagesRead = useCallback((friendId: string) => {
     setUnreadByFriend((prev) => {
@@ -653,86 +705,112 @@ export default function Home() {
   };
 
   const loadUserAndFriends = useCallback(
-    async (user: User, session?: Session | null) => {
-      const { data: existing, error: selectError } = await supabase
-        .from("profiles")
-        .select("*")
-        .eq("id", user.id)
-        .maybeSingle();
-
-      if (selectError) {
-        setAuthError(`讀取個人資料失敗：${selectError.message}`);
-        setLoading(false);
+    async (user: User, session?: Session | null, forceReload = false) => {
+      if (!forceReload && activeLoadingUidRef.current === user.id) {
         return;
       }
+      activeLoadingUidRef.current = user.id;
 
-      let profile = existing;
-
-      if (!profile) {
-        const metaName =
-          typeof user.user_metadata?.username === "string"
-            ? user.user_metadata.username.trim()
-            : "";
-        const fallbackName =
-          metaName || (user.email ? user.email.split("@")[0] : "使用者");
-
-        const { data: created, error: createError } = await supabase
-          .from("profiles")
-          .insert({ id: user.id, username: fallbackName } as never)
-          .select()
-          .single();
-
-        if (createError) {
-          setAuthError(`建立個人資料失敗：${createError.message}`);
+      try {
+        // 先讀取本機快取並瞬時渲染，消除網路等待的白屏／骨架屏延遲
+        const cached = readHomeSnapshot(user.id);
+        if (cached?.user) {
+          setCurrentUser(cached.user);
+          setFriends(cached.friends || []);
+          setFriendships(cached.friendships || []);
+          setIncomingProfiles(cached.incomingProfiles || {});
+          setUnreadByFriend(cached.unreadByFriend || {});
+          setLastMessageByFriend(cached.lastMessageByFriend || {});
           setLoading(false);
+        }
+
+        const { data: existing, error: selectError } = await supabase
+          .from("profiles")
+          .select("id, username, avatar_url, updated_at")
+          .eq("id", user.id)
+          .maybeSingle();
+
+        if (selectError) {
+          if (!cached) {
+            setAuthError(`讀取個人資料失敗：${selectError.message}`);
+            setLoading(false);
+          }
           return;
         }
-        profile = created;
-      }
 
-      if (profile) {
-        const typedProfile = profile as Profile;
-        setCurrentUser(typedProfile);
+        let profile = existing;
 
-        try {
-          if (
-            typeof window !== "undefined" &&
-            "Notification" in window &&
-            window.Notification?.permission === "granted" &&
-            settingsRef.current.notificationsEnabled
-          ) {
-            syncBackgroundPushSubscription(typedProfile.id).then(() => {
-              setMobileNotifStatus(getMobileNotificationStatus());
-            });
+        if (!profile) {
+          const metaName =
+            typeof user.user_metadata?.username === "string"
+              ? user.user_metadata.username.trim()
+              : "";
+          const fallbackName =
+            metaName || (user.email ? user.email.split("@")[0] : "使用者");
+
+          const { data: created, error: createError } = await supabase
+            .from("profiles")
+            .insert({ id: user.id, username: fallbackName } as never)
+            .select("id, username, avatar_url, updated_at")
+            .single();
+
+          if (createError) {
+            setAuthError(`建立個人資料失敗：${createError.message}`);
+            setLoading(false);
+            return;
           }
-        } catch {
-          // 忽略部分 WebView 的通知權限存取限制
+          profile = created;
         }
 
-        const activeSession =
-          session || (await supabase.auth.getSession()).data.session;
-        if (activeSession?.access_token && activeSession?.refresh_token) {
-          const updatedList = upsertSavedAccount({
-            id: typedProfile.id,
-            email: user.email || "",
-            username: typedProfile.username || "使用者",
-            avatar_url: typedProfile.avatar_url || null,
-            access_token: activeSession.access_token,
-            refresh_token: activeSession.refresh_token,
-            updated_at: Date.now(),
-          });
-          setSavedAccounts(updatedList);
-        }
+        if (profile) {
+          const typedProfile = profile as Profile;
+          setCurrentUser(typedProfile);
 
-        await syncFriendData(user.id);
+          try {
+            if (
+              typeof window !== "undefined" &&
+              "Notification" in window &&
+              window.Notification?.permission === "granted" &&
+              settingsRef.current.notificationsEnabled
+            ) {
+              syncBackgroundPushSubscription(typedProfile.id).then(() => {
+                setMobileNotifStatus(getMobileNotificationStatus());
+              });
+            }
+          } catch {
+            // 忽略部分 WebView 的通知權限存取限制
+          }
+
+          const activeSession =
+            session || (await supabase.auth.getSession()).data.session;
+          if (activeSession?.access_token && activeSession?.refresh_token) {
+            const updatedList = upsertSavedAccount({
+              id: typedProfile.id,
+              email: user.email || "",
+              username: typedProfile.username || "使用者",
+              avatar_url: typedProfile.avatar_url || null,
+              access_token: activeSession.access_token,
+              refresh_token: activeSession.refresh_token,
+              updated_at: Date.now(),
+            });
+            setSavedAccounts(updatedList);
+          }
+
+          await syncFriendData(user.id, typedProfile);
+        }
+        setLoading(false);
+      } finally {
+        activeLoadingUidRef.current = null;
       }
-      setLoading(false);
     },
     [syncFriendData]
   );
 
   useEffect(() => {
+    let mounted = true;
+
     supabase.auth.getSession().then(({ data: { session } }) => {
+      if (!mounted) return;
       if (session?.user) {
         loadUserAndFriends(session.user, session);
       } else {
@@ -742,10 +820,17 @@ export default function Home() {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!mounted) return;
+      if (event === "INITIAL_SESSION") return;
+
       if (session?.user) {
-        loadUserAndFriends(session.user, session);
-      } else {
+        loadUserAndFriends(
+          session.user,
+          session,
+          event === "USER_UPDATED" || event === "SIGNED_IN"
+        );
+      } else if (event === "SIGNED_OUT") {
         setCurrentUser(null);
         setFriends([]);
         setFriendships([]);
@@ -758,7 +843,10 @@ export default function Home() {
       }
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
   }, [loadUserAndFriends]);
 
   useEffect(() => {
@@ -821,7 +909,7 @@ export default function Home() {
         },
         async (payload) => {
           const row = payload.new as Friendship;
-          await syncFriendData(currentUser.id);
+          await syncFriendData(currentUser.id, currentUser);
 
           if (
             row.addressee_id === currentUser.id &&
@@ -834,7 +922,7 @@ export default function Home() {
             if (!senderProfile) {
               const { data } = await supabase
                 .from("profiles")
-                .select("*")
+                .select("id, username, avatar_url")
                 .eq("id", row.requester_id)
                 .maybeSingle();
               if (data) senderProfile = data as Profile;
@@ -879,7 +967,7 @@ export default function Home() {
           table: "friendships",
         },
         () => {
-          syncFriendData(currentUser.id);
+          syncFriendData(currentUser.id, currentUser);
         }
       )
       .on(
@@ -890,7 +978,7 @@ export default function Home() {
           table: "friendships",
         },
         () => {
-          syncFriendData(currentUser.id);
+          syncFriendData(currentUser.id, currentUser);
         }
       )
       .on(
@@ -911,7 +999,7 @@ export default function Home() {
               })
             );
           } else {
-            syncFriendData(currentUser.id);
+            syncFriendData(currentUser.id, currentUser);
           }
         }
       )
@@ -968,12 +1056,12 @@ export default function Home() {
           if (!senderProfile) {
             const { data } = await supabase
               .from("profiles")
-              .select("*")
+              .select("id, username, avatar_url")
               .eq("id", incoming.sender_id)
               .maybeSingle();
             if (data) {
               senderProfile = data as Profile;
-              syncFriendData(currentUser.id);
+              syncFriendData(currentUser.id, currentUser);
             }
           }
 
@@ -1027,7 +1115,7 @@ export default function Home() {
             updated.receiver_id === currentUser.id
           ) {
             if (updated.is_unsent) {
-              syncFriendData(currentUser.id);
+              syncFriendData(currentUser.id, currentUser);
               return;
             }
 
@@ -1043,7 +1131,7 @@ export default function Home() {
             );
 
             if (updated.receiver_id === currentUser.id && updated.read_at) {
-              syncFriendData(currentUser.id);
+              syncFriendData(currentUser.id, currentUser);
             }
           }
         }
@@ -1068,14 +1156,14 @@ export default function Home() {
     const timer = setTimeout(async () => {
       const { data } = await supabase
         .from("profiles")
-        .select("*")
+        .select("id, username, avatar_url")
         .neq("id", currentUser.id)
         .ilike("username", `%${trimmed}%`)
         .limit(20);
 
       setSearchResults((data as Profile[]) || []);
       setSearching(false);
-    }, 220);
+    }, 200);
 
     return () => clearTimeout(timer);
   }, [searchQuery, currentUser]);
@@ -1221,7 +1309,7 @@ export default function Home() {
         throw error || new Error("Expired");
       }
 
-      await loadUserAndFriends(data.session.user, data.session);
+      await loadUserAndFriends(data.session.user, data.session, true);
       setShowAccountSwitcher(false);
       setIsAddingAccount(false);
       showSystemToast(
@@ -1321,7 +1409,7 @@ export default function Home() {
     } as never);
     if (settings.sendSoundEnabled) playSendChime();
     showSystemToast("已送出好友邀請", "對方確認後即可開始即時聊天");
-    await syncFriendData(currentUser.id);
+    await syncFriendData(currentUser.id, currentUser);
   };
 
   const handleAcceptRequest = async (friendshipId: string) => {
@@ -1332,13 +1420,13 @@ export default function Home() {
       .eq("id", friendshipId);
     if (settings.sendSoundEnabled) playSendChime();
     showSystemToast("已成為好友", "現在可以開始傳送訊息了");
-    await syncFriendData(currentUser.id);
+    await syncFriendData(currentUser.id, currentUser);
   };
 
   const handleRemoveFriendship = async (friendshipId: string) => {
     if (!currentUser) return;
     await supabase.from("friendships").delete().eq("id", friendshipId);
-    await syncFriendData(currentUser.id);
+    await syncFriendData(currentUser.id, currentUser);
   };
 
   const handleAuth = async (e: React.FormEvent) => {
@@ -1362,7 +1450,7 @@ export default function Home() {
         } else if (data.user && data.session) {
           setSelectedUserId(null);
           setIsAddingAccount(false);
-          await loadUserAndFriends(data.user, data.session);
+          await loadUserAndFriends(data.user, data.session, true);
         }
       } else {
         const { data, error } = await supabase.auth.signInWithPassword({
@@ -1373,7 +1461,7 @@ export default function Home() {
         if (data.user && data.session) {
           setSelectedUserId(null);
           setIsAddingAccount(false);
-          await loadUserAndFriends(data.user, data.session);
+          await loadUserAndFriends(data.user, data.session, true);
         }
       }
     } catch (err: unknown) {
@@ -1404,7 +1492,7 @@ export default function Home() {
         refresh_token: nextAcc.refresh_token,
       });
       if (!error && data.session?.user) {
-        await loadUserAndFriends(data.session.user, data.session);
+        await loadUserAndFriends(data.session.user, data.session, true);
         return;
       }
     }
@@ -1437,7 +1525,7 @@ export default function Home() {
     return (
       <div className="relative box-border flex h-[100dvh] w-full max-w-[100vw] flex-col items-center justify-center overflow-hidden bg-[#07060a] px-4">
         <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_18%,rgba(219,39,119,0.22),transparent_52%),radial-gradient(circle_at_80%_75%,rgba(124,58,237,0.18),transparent_50%)]" />
-        <div className="jp-glass-card relative w-full max-w-sm rounded-3xl p-7">
+        <div className="jp-glass-modal relative w-full max-w-sm rounded-3xl p-7">
           {currentUser && isAddingAccount && (
             <button
               type="button"
@@ -1612,7 +1700,7 @@ export default function Home() {
                 handleCloseChatToHome();
               }
             }}
-            className="jp-spring jp-glass-card flex cursor-pointer items-center gap-3 rounded-full px-3.5 py-2.5"
+            className="jp-spring jp-glass-modal flex cursor-pointer items-center gap-3 rounded-full px-3.5 py-2.5"
           >
             {inAppBanner.type === "system" ? (
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-[#db2777] to-[#9333ea] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]">
@@ -1794,7 +1882,7 @@ export default function Home() {
           </div>
 
           {showEnableSystemNotifBar && (
-            <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] bg-[#14101c]/90 px-3.5 py-2.5 backdrop-blur-xl">
+            <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] bg-[#14101c]/90 px-3.5 py-2.5">
               <div className="flex min-w-0 items-center gap-2">
                 <Smartphone className="h-4 w-4 shrink-0 text-[#f472b6]" />
                 <p className="truncate text-xs font-medium text-[#ece7f5]">
@@ -1812,7 +1900,7 @@ export default function Home() {
           )}
 
           {showIOSAddToHomeHint && (
-            <div className="flex items-center gap-2 border-b border-white/[0.08] bg-[#14101c]/90 px-3.5 py-2 text-[11px] text-pink-200 backdrop-blur-xl">
+            <div className="flex items-center gap-2 border-b border-white/[0.08] bg-[#14101c]/90 px-3.5 py-2 text-[11px] text-pink-200">
               <Smartphone className="h-3.5 w-3.5 shrink-0 text-[#f472b6]" />
               <span>
                 iPhone 請點 Safari 底部「分享」→「加入主畫面」，即可開啟手機系統通知
@@ -2268,7 +2356,7 @@ export default function Home() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="jp-glass-card w-full max-w-md rounded-t-3xl p-5 sm:rounded-3xl"
+            className="jp-glass-modal w-full max-w-md rounded-t-3xl p-5 sm:rounded-3xl"
           >
             <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-white/20 sm:hidden" />
 
@@ -2524,7 +2612,7 @@ export default function Home() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="jp-glass-card w-full max-w-md rounded-t-3xl p-5 sm:rounded-3xl"
+            className="jp-glass-modal w-full max-w-md rounded-t-3xl p-5 sm:rounded-3xl"
           >
             <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-white/20 sm:hidden" />
 
