@@ -82,6 +82,10 @@ const LANGUAGE_OPTIONS: { code: AppLanguage; label: string }[] = [
   { code: "ja", label: "日本語" },
 ];
 
+function isDeletedForUser(deletedBy: unknown, userId: string): boolean {
+  return Array.isArray(deletedBy) && deletedBy.includes(userId);
+}
+
 function formatNotificationPreview(msg: Partial<Message>): string {
   if (msg.is_unsent) return "已收回一則訊息";
   if (msg.file_type === "sticker/builtin") {
@@ -115,6 +119,7 @@ function formatNotificationPreview(msg: Partial<Message>): string {
 function formatShortTime(isoString?: string): string {
   if (!isoString) return "";
   const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return "";
   const now = new Date();
   const isToday =
     date.getFullYear() === now.getFullYear() &&
@@ -159,7 +164,6 @@ export default function Home() {
   const [installPrompt, setInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
 
-  // 未讀訊息計數與每位好友最新訊息預覽
   const [unreadByFriend, setUnreadByFriend] = useState<Record<string, number>>(
     {}
   );
@@ -215,7 +219,7 @@ export default function Home() {
   const [authError, setAuthError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const t = UI_TEXT[settings.language];
+  const t = UI_TEXT[settings.language] || UI_TEXT["zh-TW"];
 
   const triggerInAppBanner = useCallback((banner: InAppNotificationBanner) => {
     setInAppBanner(banner);
@@ -235,27 +239,32 @@ export default function Home() {
     });
   }, []);
 
-  // 初始化 Service Worker、手機通知權限偵測、以及點擊通知跳轉監聽
   useEffect(() => {
-    setSavedAccounts(getSavedAccounts());
-    const loadedSettings = getAppSettings();
-    setSettings(loadedSettings);
-    settingsRef.current = loadedSettings;
+    try {
+      setSavedAccounts(getSavedAccounts());
+      const loadedSettings = getAppSettings();
+      setSettings(loadedSettings);
+      settingsRef.current = loadedSettings;
+    } catch {
+      // 忽略本機儲存異常
+    }
 
     registerNotificationSW();
     setMobileNotifStatus(getMobileNotificationStatus());
 
-    // 檢查是否透過點擊手機通知冷啟動（/?chat=xxx）
     if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      const chatParam = params.get("chat");
-      if (chatParam) {
-        setSelectedUserId(chatParam);
-        window.history.replaceState({}, "", "/");
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const chatParam = params.get("chat");
+        if (chatParam) {
+          setSelectedUserId(chatParam);
+          window.history.replaceState({}, "", "/");
+        }
+      } catch {
+        // 忽略網址解析異常
       }
     }
 
-    // 監聽 Service Worker 傳來的點擊通知跳轉訊息
     const handleSWMessage = (event: MessageEvent) => {
       if (event.data?.type === "OPEN_CHAT" && event.data?.senderId) {
         handleOpenChatWithFriend(event.data.senderId);
@@ -462,7 +471,7 @@ export default function Home() {
     const msgList = (recentMsgs as Message[]) || [];
 
     for (const msg of msgList) {
-      if (msg.deleted_by?.includes(userId)) continue;
+      if (isDeletedForUser(msg.deleted_by, userId)) continue;
       const peerId =
         msg.sender_id === userId ? msg.receiver_id : msg.sender_id;
 
@@ -506,7 +515,7 @@ export default function Home() {
     const now = new Date().toISOString();
     await supabase
       .from("messages")
-      .update({ read_at: now })
+      .update({ read_at: now } as never)
       .eq("receiver_id", currentUser.id)
       .is("read_at", null);
   };
@@ -537,7 +546,7 @@ export default function Home() {
 
         const { data: created, error: createError } = await supabase
           .from("profiles")
-          .insert({ id: user.id, username: fallbackName })
+          .insert({ id: user.id, username: fallbackName } as never)
           .select()
           .single();
 
@@ -553,16 +562,19 @@ export default function Home() {
         const typedProfile = profile as Profile;
         setCurrentUser(typedProfile);
 
-        // 登入成功後自動同步手機背景推播訂閱（確保關閉軟體仍可接收通知）
-        if (
-          typeof window !== "undefined" &&
-          "Notification" in window &&
-          Notification.permission === "granted" &&
-          settingsRef.current.notificationsEnabled
-        ) {
-          syncBackgroundPushSubscription(typedProfile.id).then(() => {
-            setMobileNotifStatus(getMobileNotificationStatus());
-          });
+        try {
+          if (
+            typeof window !== "undefined" &&
+            "Notification" in window &&
+            window.Notification?.permission === "granted" &&
+            settingsRef.current.notificationsEnabled
+          ) {
+            syncBackgroundPushSubscription(typedProfile.id).then(() => {
+              setMobileNotifStatus(getMobileNotificationStatus());
+            });
+          }
+        } catch {
+          // 忽略部分 WebView 的通知權限存取限制
         }
 
         const activeSession =
@@ -571,7 +583,7 @@ export default function Home() {
           const updatedList = upsertSavedAccount({
             id: typedProfile.id,
             email: user.email || "",
-            username: typedProfile.username,
+            username: typedProfile.username || "使用者",
             avatar_url: typedProfile.avatar_url || null,
             access_token: activeSession.access_token,
             refresh_token: activeSession.refresh_token,
@@ -781,7 +793,7 @@ export default function Home() {
         },
         async (payload) => {
           const incoming = payload.new as Message;
-          if (incoming.deleted_by?.includes(currentUser.id)) return;
+          if (isDeletedForUser(incoming.deleted_by, currentUser.id)) return;
 
           if (incoming.sender_id === currentUser.id) {
             setLastMessageByFriend((prev) => ({
@@ -804,12 +816,10 @@ export default function Home() {
           const isActivelyChattingWithSender =
             selectedUserIdRef.current === incoming.sender_id && isPageVisible;
 
-          // 正在該好友聊天室畫面中直接閱讀時，不重複跳出系統通知
           if (isActivelyChattingWithSender) {
             return;
           }
 
-          // 累加未讀則數
           setUnreadByFriend((prev) => ({
             ...prev,
             [incoming.sender_id]: (prev[incoming.sender_id] || 0) + 1,
@@ -839,7 +849,6 @@ export default function Home() {
             playMessageChime();
           }
 
-          // 優先派發手機系統通知（ServiceWorkerRegistration.showNotification）
           let sentSystem = false;
           if (currentSettings.notificationsEnabled) {
             sentSystem = await sendMobileSystemNotification({
@@ -851,7 +860,6 @@ export default function Home() {
             });
           }
 
-          // 若手機尚未允許系統通知或處於一般瀏覽器分頁且開啟站內橫幅，提供備援提示
           if (
             !sentSystem &&
             currentSettings.inAppBannerEnabled &&
@@ -958,7 +966,6 @@ export default function Home() {
 
   const totalBadgeCount = totalUnreadMessages + incomingRequests.length;
 
-  // 同步更新手機主畫面 App 圖示角標（Badging API）與網頁標題
   useEffect(() => {
     if (typeof document !== "undefined") {
       document.title =
@@ -1110,7 +1117,7 @@ export default function Home() {
 
       const { error: updateErr } = await supabase
         .from("profiles")
-        .update({ avatar_url: newAvatarUrl })
+        .update({ avatar_url: newAvatarUrl } as never)
         .eq("id", currentUser.id);
 
       if (updateErr) throw new Error(updateErr.message);
@@ -1138,7 +1145,7 @@ export default function Home() {
       requester_id: currentUser.id,
       addressee_id: targetId,
       status: "pending",
-    });
+    } as never);
     if (settings.sendSoundEnabled) playSendChime();
     await syncFriendData(currentUser.id);
   };
@@ -1147,7 +1154,7 @@ export default function Home() {
     if (!currentUser) return;
     await supabase
       .from("friendships")
-      .update({ status: "accepted" })
+      .update({ status: "accepted" } as never)
       .eq("id", friendshipId);
     if (settings.sendSoundEnabled) playSendChime();
     await syncFriendData(currentUser.id);
@@ -1251,7 +1258,7 @@ export default function Home() {
               className="mb-4 inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900/90 px-3 py-1 text-xs text-zinc-300 transition hover:bg-zinc-800"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              {currentUser.username}
+              {currentUser.username || "返回"}
             </button>
           )}
 
@@ -1360,6 +1367,7 @@ export default function Home() {
   }
 
   const selectedUser = friends.find((f) => f.id === selectedUserId) || null;
+  const safeCurrentUsername = currentUser.username || "使用者";
 
   const getRelationWith = (otherUserId: string) =>
     friendships.find(
@@ -1376,7 +1384,7 @@ export default function Home() {
         {
           id: currentUser.id,
           email: "",
-          username: currentUser.username,
+          username: safeCurrentUsername,
           avatar_url: currentUser.avatar_url || null,
           access_token: "",
           refresh_token: "",
@@ -1397,7 +1405,6 @@ export default function Home() {
 
   return (
     <main className="relative box-border flex h-[100dvh] w-full max-w-[100vw] overflow-hidden bg-[#09090b] pt-[max(0.25rem,env(safe-area-inset-top))] pb-[max(0.25rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] sm:px-3 sm:py-2">
-      {/* 備援站內通知橫幅（僅在手機尚未授權系統通知時使用） */}
       {inAppBanner && (
         <div className="fixed left-1/2 top-4 z-50 w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2">
           <div
@@ -1413,7 +1420,7 @@ export default function Home() {
             className="flex cursor-pointer items-center gap-3 rounded-2xl border border-indigo-500/40 bg-[#181820]/95 p-3 shadow-2xl shadow-black/80 backdrop-blur-xl transition hover:border-indigo-400"
           >
             <Avatar
-              username={inAppBanner.senderName}
+              username={inAppBanner.senderName || "新通知"}
               avatarUrl={inAppBanner.senderAvatar}
               size="md"
               ring
@@ -1446,13 +1453,11 @@ export default function Home() {
       )}
 
       <div className="flex h-full w-full min-w-0 overflow-hidden rounded-2xl border border-zinc-800/80 bg-[#0c0c0f] shadow-2xl">
-        {/* 左側 IG 好友、線上列表與搜尋面板 */}
         <aside
           className={`flex min-w-0 w-full flex-col border-r border-zinc-800/80 bg-[#111114] md:w-80 lg:w-96 ${
             selectedUser ? "hidden md:flex" : "flex"
           }`}
         >
-          {/* 頂部個人資訊列 */}
           <div className="border-b border-zinc-800/80 px-3.5 py-3.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2.5">
@@ -1492,7 +1497,7 @@ export default function Home() {
                   className="group relative shrink-0 select-none rounded-full focus:outline-none"
                 >
                   <Avatar
-                    username={currentUser.username}
+                    username={safeCurrentUsername}
                     avatarUrl={currentUser.avatar_url}
                     size="md"
                     ring
@@ -1512,7 +1517,7 @@ export default function Home() {
                     onClick={() => setShowAccountSwitcher(true)}
                     className="flex max-w-full items-center gap-1 text-left text-sm font-bold tracking-tight text-white transition hover:text-indigo-300"
                   >
-                    <span className="truncate">{currentUser.username}</span>
+                    <span className="truncate">{safeCurrentUsername}</span>
                     <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
                   </button>
                   <p className="truncate text-[10px] text-zinc-500">
@@ -1583,7 +1588,6 @@ export default function Home() {
             )}
           </div>
 
-          {/* 手機系統通知一鍵授權引導條 */}
           {showEnableSystemNotifBar && (
             <div className="flex items-center justify-between gap-2 border-b border-indigo-500/25 bg-indigo-950/35 px-3.5 py-2.5">
               <div className="flex min-w-0 items-center gap-2">
@@ -1602,7 +1606,6 @@ export default function Home() {
             </div>
           )}
 
-          {/* iPhone Safari 尚未加入主畫面時的系統通知引導 */}
           {showIOSAddToHomeHint && (
             <div className="flex items-center gap-2 border-b border-amber-500/20 bg-amber-950/25 px-3.5 py-2 text-[11px] text-amber-200">
               <Smartphone className="h-3.5 w-3.5 shrink-0 text-amber-400" />
@@ -1612,7 +1615,6 @@ export default function Home() {
             </div>
           )}
 
-          {/* IG 搜尋名字加好友輸入框 */}
           <div className="border-b border-zinc-800/60 p-3">
             <div className="relative flex items-center">
               <Search className="pointer-events-none absolute left-3 h-4 w-4 text-zinc-500" />
@@ -1666,12 +1668,12 @@ export default function Home() {
                         >
                           <div className="flex min-w-0 items-center gap-2.5">
                             <Avatar
-                              username={person.username}
+                              username={person.username || "用戶"}
                               avatarUrl={person.avatar_url}
                               size="sm"
                             />
                             <p className="truncate text-sm font-medium text-zinc-100">
-                              {person.username}
+                              {person.username || "用戶"}
                             </p>
                           </div>
 
@@ -1722,7 +1724,6 @@ export default function Home() {
               </div>
             ) : (
               <>
-                {/* 線上好友橫向快選列表 */}
                 {onlineFriends.length > 0 && (
                   <div className="border-b border-zinc-800/70 px-3 py-2.5">
                     <div className="mb-2 flex items-center justify-between px-1">
@@ -1741,7 +1742,7 @@ export default function Home() {
                         >
                           <div className="relative">
                             <Avatar
-                              username={friend.username}
+                              username={friend.username || "好友"}
                               avatarUrl={friend.avatar_url}
                               size="md"
                               ring={selectedUser?.id === friend.id}
@@ -1749,7 +1750,7 @@ export default function Home() {
                             <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-[#111114] bg-emerald-500" />
                           </div>
                           <span className="w-full truncate text-[11px] font-medium text-zinc-300 group-hover:text-white">
-                            {friend.username}
+                            {friend.username || "好友"}
                           </span>
                         </button>
                       ))}
@@ -1775,12 +1776,12 @@ export default function Home() {
                           >
                             <div className="flex min-w-0 items-center gap-2.5">
                               <Avatar
-                                username={sender.username}
+                                username={sender.username || "用戶"}
                                 avatarUrl={sender.avatar_url}
                                 size="sm"
                               />
                               <p className="truncate text-xs font-semibold text-zinc-100">
-                                {sender.username}
+                                {sender.username || "用戶"}
                               </p>
                             </div>
                             <div className="flex items-center gap-1.5">
@@ -1872,7 +1873,7 @@ export default function Home() {
                           >
                             <div className="relative shrink-0">
                               <Avatar
-                                username={friend.username}
+                                username={friend.username || "好友"}
                                 avatarUrl={friend.avatar_url}
                                 size="md"
                                 ring={hasUnread || selectedUser?.id === friend.id}
@@ -1896,7 +1897,7 @@ export default function Home() {
                                         : "font-semibold text-zinc-100"
                                     }`}
                                   >
-                                    {friend.username}
+                                    {friend.username || "好友"}
                                   </p>
                                   <UserCheck className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
                                 </div>
@@ -1942,7 +1943,6 @@ export default function Home() {
           </div>
         </aside>
 
-        {/* 右側全螢幕聊天視窗區 */}
         <section
           className={`h-full min-w-0 flex-1 overflow-hidden ${
             selectedUser
@@ -1957,6 +1957,7 @@ export default function Home() {
               receiver={selectedUser}
               friends={friends}
               settings={settings}
+              isReceiverOnline={Boolean(onlineUserIds[selectedUser.id])}
               onBack={() => setSelectedUserId(null)}
               onMessagesRead={handleChatMessagesRead}
               onMessageSent={handleChatMessageSent}
@@ -1981,7 +1982,6 @@ export default function Home() {
         </section>
       </div>
 
-      {/* 應用程式設定彈窗 */}
       {showSettingsModal && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center sm:p-4"
@@ -2015,7 +2015,6 @@ export default function Home() {
             </div>
 
             <div className="max-h-[72dvh] space-y-4 overflow-y-auto pr-0.5">
-              {/* 1. 語言選擇 */}
               <div className="rounded-2xl border border-zinc-800/80 bg-zinc-900/60 p-3.5">
                 <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold text-zinc-200">
                   <Globe className="h-4 w-4 text-indigo-400" />
@@ -2045,7 +2044,6 @@ export default function Home() {
                 </div>
               </div>
 
-              {/* 2. 手機系統通知與背景推播設定 */}
               <div className="divide-y divide-zinc-800/80 rounded-2xl border border-zinc-800/80 bg-zinc-900/60">
                 <div className="flex items-center justify-between p-3.5">
                   <div className="flex items-center gap-3">
@@ -2087,7 +2085,6 @@ export default function Home() {
                   </button>
                 </div>
 
-                {/* 收訊提示音效 */}
                 <div className="flex items-center justify-between p-3.5">
                   <div className="flex items-center gap-3">
                     <Volume2 className="h-4 w-4 shrink-0 text-indigo-400" />
@@ -2115,7 +2112,6 @@ export default function Home() {
                   </button>
                 </div>
 
-                {/* 發訊傳送音效 */}
                 <div className="flex items-center justify-between p-3.5">
                   <div className="flex items-center gap-3">
                     <Send className="h-4 w-4 shrink-0 text-indigo-400" />
@@ -2149,7 +2145,6 @@ export default function Home() {
                   </button>
                 </div>
 
-                {/* 已讀回條 */}
                 <div className="flex items-center justify-between p-3.5">
                   <div className="flex items-center gap-3">
                     <CheckCheck className="h-4 w-4 shrink-0 text-indigo-400" />
@@ -2183,7 +2178,6 @@ export default function Home() {
                   </button>
                 </div>
 
-                {/* 發送測試手機系統通知 */}
                 <div className="p-3">
                   <button
                     type="button"
@@ -2196,7 +2190,6 @@ export default function Home() {
                 </div>
               </div>
 
-              {/* 3. 聊天文字大小 */}
               <div className="rounded-2xl border border-zinc-800/80 bg-zinc-900/60 p-3.5">
                 <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold text-zinc-200">
                   <Type className="h-4 w-4 text-indigo-400" />
@@ -2229,7 +2222,6 @@ export default function Home() {
                 </div>
               </div>
 
-              {/* 4. 快捷切換帳戶 */}
               <button
                 type="button"
                 onClick={() => {
@@ -2246,7 +2238,6 @@ export default function Home() {
         </div>
       )}
 
-      {/* IG 風格底部「選擇帳戶切換」彈出選單 */}
       {showAccountSwitcher && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm sm:items-center sm:p-4"
@@ -2293,14 +2284,14 @@ export default function Home() {
                   >
                     <div className="flex min-w-0 items-center gap-3">
                       <Avatar
-                        username={acc.username}
+                        username={acc.username || "帳戶"}
                         avatarUrl={acc.avatar_url}
                         size="md"
                         ring={isActive}
                       />
                       <div className="min-w-0">
                         <p className="truncate text-sm font-semibold text-zinc-100">
-                          {acc.username}
+                          {acc.username || "帳戶"}
                         </p>
                         {acc.email && (
                           <p className="truncate text-xs text-zinc-500">
