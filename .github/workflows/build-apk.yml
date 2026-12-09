@@ -29,6 +29,106 @@ jobs:
           mkdir -p public
           npx cap add android
 
+      - name: Preserve original app icon
+        run: |
+          python3 - << 'EOF'
+          import json, os, shutil, subprocess
+
+          candidates = []
+          for mf in ["public/manifest.json", "public/manifest.webmanifest"]:
+              if os.path.exists(mf):
+                  try:
+                      data = json.load(open(mf, "r", encoding="utf-8"))
+                      icons = sorted(
+                          data.get("icons", []),
+                          key=lambda x: int(str(x.get("sizes", "0")).split("x")[0])
+                          if str(x.get("sizes", "0")).split("x")[0].isdigit()
+                          else 0,
+                          reverse=True,
+                      )
+                      for ic in icons:
+                          src = ic.get("src", "").lstrip("/")
+                          if src:
+                              candidates.append(os.path.join("public", src))
+                  except Exception:
+                      pass
+
+          candidates.extend([
+              "public/icon-512.png",
+              "public/icon-192.png",
+              "public/apple-touch-icon.png",
+              "public/icon.png",
+              "public/logo.png",
+              "src/app/icon.png",
+              "src/app/apple-icon.png",
+          ])
+
+          icon_src = next((p for p in candidates if os.path.exists(p)), None)
+          if not icon_src:
+              print("No custom icon found, keeping default icon.")
+              exit(0)
+
+          print(f"Using original icon: {icon_src}")
+          res_dir = "android/app/src/main/res"
+          anydpi = os.path.join(res_dir, "mipmap-anydpi-v26")
+          if os.path.exists(anydpi):
+              shutil.rmtree(anydpi)
+
+          densities = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+
+          for folder, size in densities.items():
+              out_dir = os.path.join(res_dir, folder)
+              os.makedirs(out_dir, exist_ok=True)
+              for name in ["ic_launcher.png", "ic_launcher_round.png"]:
+                  out_path = os.path.join(out_dir, name)
+                  try:
+                      from PIL import Image
+                      img = Image.open(icon_src).convert("RGBA").resize((size, size), Image.LANCZOS)
+                      img.save(out_path, "PNG")
+                  except Exception:
+                      if shutil.which("convert"):
+                          subprocess.run(["convert", icon_src, "-resize", f"{size}x{size}", out_path], check=False)
+                      else:
+                          shutil.copyfile(icon_src, out_path)
+          EOF
+
+      - name: Preserve original system back-button navigation
+        run: |
+          cat << 'EOF' > android/app/src/main/java/com/minimessage/app/MainActivity.java
+          package com.minimessage.app;
+
+          import android.os.Bundle;
+          import android.webkit.WebView;
+          import androidx.activity.OnBackPressedCallback;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+                      @Override
+                      public void handleOnBackPressed() {
+                          WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+                          if (webView != null && webView.canGoBack()) {
+                              webView.goBack();
+                          } else {
+                              setEnabled(false);
+                              getOnBackPressedDispatcher().onBackPressed();
+                              setEnabled(true);
+                          }
+                      }
+                  });
+              }
+          }
+          EOF
+
       - name: Write google-services.json
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
