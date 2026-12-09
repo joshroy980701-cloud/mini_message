@@ -36,8 +36,9 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq librsvg2-bin
           pip install --quiet pillow
+          npm install --no-save --silent @resvg/resvg-js
           python3 - << 'EOF'
-          import os, shutil, subprocess
+          import os, re, shutil, subprocess
           from PIL import Image
 
           icon_src = os.environ.get("APP_ICON_PATH", "public/icon.svg").strip()
@@ -45,42 +46,75 @@ jobs:
               print(f"Icon not found at {icon_src}, keeping default icon.")
               exit(0)
 
-          base_png = "/tmp/icon_512.png"
-          if icon_src.lower().endswith(".svg"):
-              subprocess.run(
-                  ["rsvg-convert", "-w", "512", "-h", "512", icon_src, "-o", base_png],
-                  check=True,
-              )
-          else:
-              shutil.copyfile(icon_src, base_png)
+          try:
+              raw_img = None
+              # 1. 若檔案實際上是 PNG/JPG/WebP 改名為 .svg，直接讀取
+              try:
+                  raw_img = Image.open(icon_src).convert("RGBA")
+                  print("Detected raster image inside SVG path, loaded directly.")
+              except Exception:
+                  pass
 
-          raw_img = Image.open(base_png).convert("RGBA")
-          canvas = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
-          raw_img.thumbnail((512, 512), Image.LANCZOS)
-          offset = ((512 - raw_img.width) // 2, (512 - raw_img.height) // 2)
-          canvas.paste(raw_img, offset, raw_img)
+              # 2. 清理 SVG 內容（移除 BOM、補齊 xmlns）並嘗試雙引擎渲染
+              if raw_img is None:
+                  svg_text = open(icon_src, "rb").read().decode("utf-8", errors="replace").lstrip("\ufeff").strip()
+                  if "<svg" in svg_text and "xmlns=" not in svg_text.split(">")[0]:
+                      svg_text = re.sub(
+                          r"<svg\b",
+                          '<svg xmlns="http://www.w3.org/2000/svg"',
+                          svg_text,
+                          count=1,
+                      )
+                  cleaned_svg = "/tmp/cleaned_icon.svg"
+                  base_png = "/tmp/icon_512.png"
+                  open(cleaned_svg, "w", encoding="utf-8").write(svg_text)
 
-          res_dir = "android/app/src/main/res"
-          anydpi = os.path.join(res_dir, "mipmap-anydpi-v26")
-          if os.path.exists(anydpi):
-              shutil.rmtree(anydpi)
+                  res = subprocess.run(
+                      ["rsvg-convert", "-w", "512", "-h", "512", cleaned_svg, "-o", base_png],
+                      capture_output=True,
+                      text=True,
+                  )
+                  if res.returncode != 0 or not os.path.exists(base_png):
+                      print(f"rsvg-convert fallback triggered: {res.stderr.strip()}")
+                      node_script = (
+                          "const fs = require('fs');"
+                          "const { Resvg } = require('@resvg/resvg-js');"
+                          "const svg = fs.readFileSync('/tmp/cleaned_icon.svg', 'utf8');"
+                          "const resvg = new Resvg(svg, { fitTo: { mode: 'width', value: 512 } });"
+                          "fs.writeFileSync('/tmp/icon_512.png', resvg.render().asPng());"
+                      )
+                      subprocess.run(["node", "-e", node_script], check=True)
 
-          densities = {
-              "mipmap-mdpi": 48,
-              "mipmap-hdpi": 72,
-              "mipmap-xhdpi": 96,
-              "mipmap-xxhdpi": 144,
-              "mipmap-xxxhdpi": 192,
-          }
+                  raw_img = Image.open(base_png).convert("RGBA")
 
-          for folder, size in densities.items():
-              out_dir = os.path.join(res_dir, folder)
-              os.makedirs(out_dir, exist_ok=True)
-              resized = canvas.resize((size, size), Image.LANCZOS)
-              for name in ["ic_launcher.png", "ic_launcher_round.png"]:
-                  resized.save(os.path.join(out_dir, name), "PNG")
+              canvas = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+              raw_img.thumbnail((512, 512), Image.LANCZOS)
+              offset = ((512 - raw_img.width) // 2, (512 - raw_img.height) // 2)
+              canvas.paste(raw_img, offset, raw_img)
 
-          print(f"Successfully generated Android icons from {icon_src}")
+              res_dir = "android/app/src/main/res"
+              anydpi = os.path.join(res_dir, "mipmap-anydpi-v26")
+              if os.path.exists(anydpi):
+                  shutil.rmtree(anydpi)
+
+              densities = {
+                  "mipmap-mdpi": 48,
+                  "mipmap-hdpi": 72,
+                  "mipmap-xhdpi": 96,
+                  "mipmap-xxhdpi": 144,
+                  "mipmap-xxxhdpi": 192,
+              }
+
+              for folder, size in densities.items():
+                  out_dir = os.path.join(res_dir, folder)
+                  os.makedirs(out_dir, exist_ok=True)
+                  resized = canvas.resize((size, size), Image.LANCZOS)
+                  for name in ["ic_launcher.png", "ic_launcher_round.png"]:
+                      resized.save(os.path.join(out_dir, name), "PNG")
+
+              print(f"Successfully generated Android icons from {icon_src}")
+          except Exception as e:
+              print(f"Warning: icon conversion skipped ({e}), keeping default icon.")
           EOF
 
       - name: Preserve original system back-button navigation
