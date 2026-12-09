@@ -64,7 +64,7 @@ function buildVapidJwt(
 function encryptAes128GcmPayload(
   subscription: StoredPushSubscription,
   payloadString: string
-): Buffer {
+): ArrayBuffer {
   const uaPublic = Buffer.from(subscription.p256dh, "base64url");
   const authSecret = Buffer.from(subscription.auth, "base64url");
 
@@ -75,7 +75,6 @@ function encryptAes128GcmPayload(
 
   const salt = randomBytes(16);
 
-  // RFC 8291 HKDF derivation
   const prkKey = createHmac("sha256", authSecret).update(ecdhSecret).digest();
   const keyInfo = Buffer.concat([
     Buffer.from("WebPush: info\0", "utf8"),
@@ -125,7 +124,10 @@ function encryptAes128GcmPayload(
   header.writeUInt8(asPublic.length, 20);
   asPublic.copy(header, 21);
 
-  return Buffer.concat([header, ciphertext]);
+  const combined = Buffer.concat([header, ciphertext]);
+  const arrayBuffer = new ArrayBuffer(combined.length);
+  new Uint8Array(arrayBuffer).set(combined);
+  return arrayBuffer;
 }
 
 export async function sendWebPushNotification(
@@ -157,7 +159,7 @@ export async function sendWebPushNotification(
       Urgency: "high",
       Authorization: `vapid t=${jwt}, k=${vapidPublicKey}`,
     },
-    body: new Uint8Array(encryptedBody),
+    body: encryptedBody,
   });
 
   return { ok: res.ok, status: res.status };
