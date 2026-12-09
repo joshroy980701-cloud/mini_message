@@ -43,6 +43,7 @@ const StickerGifPicker = dynamic(
 );
 
 type ReactionMap = Record<string, string[]>;
+type NodeMap = Map<string, HTMLDivElement>;
 
 interface ChatMessage extends Omit<Message, "reply_to_id" | "reactions"> {
   reply_to_id?: string | null;
@@ -250,8 +251,8 @@ export default function ChatWindow({
   const [lightbox, setLightbox] = useState<{ urls: string[]; index: number } | null>(null);
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
 
-  const rowContentRefs = useRef>(new Map());
-  const replyIndicatorRefs = useRef>(new Map());
+  const rowContentRefs = useRef<NodeMap>(new Map());
+  const replyIndicatorRefs = useRef<NodeMap>(new Map());
   const activeSwipeRef = useRef<{ id: string; offset: number } | null>(null);
   const swipeRafRef = useRef<number | null>(null);
   const touchStartRef = useRef<{ id: string; x: number; y: number; moved: boolean } | null>(null);
