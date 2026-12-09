@@ -38,7 +38,6 @@ export async function registerNotificationSW(): Promise<ServiceWorkerRegistratio
   }
 }
 
-/** 向手機推播服務註冊背景 Web Push 並同步至 Supabase（關掉 App 也能收到通知） */
 export async function syncBackgroundPushSubscription(
   userId: string
 ): Promise<boolean> {
@@ -80,14 +79,14 @@ export async function syncBackgroundPushSubscription(
       return false;
     }
 
-    await supabase.from("push_subscriptions").upsert(
+    await supabase.from("push_subscriptions" as never).upsert(
       {
         user_id: userId,
         endpoint: jsonSub.endpoint,
         p256dh: jsonSub.keys.p256dh,
         auth: jsonSub.keys.auth,
         updated_at: new Date().toISOString(),
-      },
+      } as never,
       { onConflict: "endpoint" }
     );
 
