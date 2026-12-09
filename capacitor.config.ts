@@ -5,7 +5,7 @@ const config: CapacitorConfig = {
   appName: "Mini Message",
   webDir: "public",
   server: {
-    url: "https://minimessage.vercel.app",
+    url: "https://你的專案名稱.vercel.app",
     cleartext: false,
   },
   plugins: {
