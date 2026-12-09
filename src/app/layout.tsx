@@ -4,13 +4,14 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Mini Message",
   description: "即時深色私人通訊空間",
-  manifest: "/manifest.json?v=2",
+  manifest: "/manifest.json?v=3",
   icons: {
     icon: [
-      { url: "/icon?v=2", type: "image/png", sizes: "512x512" },
-      { url: "/icon.svg?v=2", type: "image/svg+xml" },
+      { url: "/icon?v=3", type: "image/png", sizes: "512x512" },
+      { url: "/icon-192?v=3", type: "image/png", sizes: "192x192" },
+      { url: "/icon.svg?v=3", type: "image/svg+xml" },
     ],
-    apple: [{ url: "/apple-icon?v=2", sizes: "180x180", type: "image/png" }],
+    apple: [{ url: "/apple-icon?v=3", sizes: "180x180", type: "image/png" }],
   },
   appleWebApp: {
     capable: true,
