@@ -40,12 +40,17 @@ interface ChatWindowProps {
   receiver: Profile;
   friends: Profile[];
   settings: AppSettings;
+  isReceiverOnline?: boolean;
   onBack: () => void;
   onMessagesRead?: (friendId: string) => void;
   onMessageSent?: (msg: Message) => void;
 }
 
 const QUICK_REACTIONS = ["❤️", "😂", "😮", "😢", "😡", "👍", "🔥"];
+
+function isDeletedForUser(deletedBy: unknown, userId: string): boolean {
+  return Array.isArray(deletedBy) && deletedBy.includes(userId);
+}
 
 function normalizeReactions(raw: unknown): ReactionMap {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
@@ -101,6 +106,7 @@ export default function ChatWindow({
   currentUser,
   receiver,
   settings,
+  isReceiverOnline = false,
   onBack,
   onMessagesRead,
   onMessageSent,
@@ -112,7 +118,6 @@ export default function ChatWindow({
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [showPicker, setShowPicker] = useState(false);
   const [savedGifUrls, setSavedGifUrls] = useState<Record<string, boolean>>({});
-  const [isReceiverOnline, setIsReceiverOnline] = useState(false);
   const [isReceiverTyping, setIsReceiverTyping] = useState(false);
 
   const [heartBurstMsgId, setHeartBurstMsgId] = useState<string | null>(null);
@@ -153,10 +158,13 @@ export default function ChatWindow({
   );
   const lastTypingSentRef = useRef<number>(0);
 
+  const safeReceiverName = receiver?.username || "好友";
+  const safeCurrentUserName = currentUser?.username || "我";
+
   const fontSizeClass =
-    settings.fontSize === "sm"
+    settings?.fontSize === "sm"
       ? "text-xs"
-      : settings.fontSize === "lg"
+      : settings?.fontSize === "lg"
       ? "text-base"
       : "text-sm";
 
@@ -190,7 +198,7 @@ export default function ChatWindow({
       .limit(200);
 
     const list = ((data as ChatMessage[]) || []).filter(
-      (m) => !m.deleted_by?.includes(currentUser.id)
+      (m) => !isDeletedForUser(m.deleted_by, currentUser.id)
     );
     setMessages(list);
     setLoading(false);
@@ -202,25 +210,8 @@ export default function ChatWindow({
     loadMessages();
   }, [loadMessages]);
 
+  // 獨立聊天室打字中廣播與訊息／愛心即時同步（不再重複建立全域線上狀態頻道）
   useEffect(() => {
-    const presenceChannel = supabase.channel("global-online-presence", {
-      config: { presence: { key: currentUser.id } },
-    });
-
-    presenceChannel
-      .on("presence", { event: "sync" }, () => {
-        const state = presenceChannel.presenceState();
-        setIsReceiverOnline(Boolean(state[receiver.id]?.length));
-      })
-      .subscribe(async (status) => {
-        if (status === "SUBSCRIBED") {
-          await presenceChannel.track({
-            user_id: currentUser.id,
-            online_at: new Date().toISOString(),
-          });
-        }
-      });
-
     const roomIds = [currentUser.id, receiver.id].sort().join("-");
     let typingClearTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -258,7 +249,9 @@ export default function ChatWindow({
             (msg.sender_id === receiver.id &&
               msg.receiver_id === currentUser.id);
 
-          if (!isRelevant || msg.deleted_by?.includes(currentUser.id)) return;
+          if (!isRelevant || isDeletedForUser(msg.deleted_by, currentUser.id)) {
+            return;
+          }
 
           if (msg.sender_id === receiver.id) {
             setIsReceiverTyping(false);
@@ -283,7 +276,7 @@ export default function ChatWindow({
         },
         (payload) => {
           const updated = payload.new as ChatMessage;
-          if (updated.deleted_by?.includes(currentUser.id)) {
+          if (isDeletedForUser(updated.deleted_by, currentUser.id)) {
             setMessages((prev) => prev.filter((m) => m.id !== updated.id));
             return;
           }
@@ -297,7 +290,6 @@ export default function ChatWindow({
     return () => {
       if (typingClearTimer) clearTimeout(typingClearTimer);
       typingChannelRef.current = null;
-      supabase.removeChannel(presenceChannel);
       supabase.removeChannel(chatRoomChannel);
       supabase.removeChannel(msgChannel);
     };
@@ -435,7 +427,7 @@ export default function ChatWindow({
       setMessages((prev) =>
         prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]
       );
-      if (settings.sendSoundEnabled) {
+      if (settings?.sendSoundEnabled) {
         playSendChime();
       }
       onMessageSent?.(sent);
@@ -447,7 +439,7 @@ export default function ChatWindow({
         body: JSON.stringify({
           receiverId: receiver.id,
           senderId: currentUser.id,
-          title: currentUser.username,
+          title: safeCurrentUserName,
           body: summarizeMessage(sent),
           tag: `chat-${currentUser.id}`,
         }),
@@ -609,9 +601,8 @@ export default function ChatWindow({
 
   const handleDeleteForMe = async (msg: ChatMessage) => {
     setContextMenuMsg(null);
-    const nextDeleted = Array.from(
-      new Set([...(msg.deleted_by || []), currentUser.id])
-    );
+    const existingDeleted = Array.isArray(msg.deleted_by) ? msg.deleted_by : [];
+    const nextDeleted = Array.from(new Set([...existingDeleted, currentUser.id]));
     setMessages((prev) => prev.filter((m) => m.id !== msg.id));
     await supabase
       .from("messages")
@@ -777,8 +768,8 @@ export default function ChatWindow({
           </button>
           <div className="relative shrink-0">
             <Avatar
-              username={receiver.username}
-              avatarUrl={receiver.avatar_url}
+              username={safeReceiverName}
+              avatarUrl={receiver?.avatar_url}
               size="md"
               ring
             />
@@ -790,7 +781,7 @@ export default function ChatWindow({
           </div>
           <div className="min-w-0">
             <h2 className="truncate text-sm font-bold text-white">
-              {receiver.username}
+              {safeReceiverName}
             </h2>
             <p className="flex items-center gap-1.5 text-[11px] text-zinc-400">
               {isReceiverTyping ? (
@@ -818,13 +809,13 @@ export default function ChatWindow({
         ) : messages.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center text-center">
             <Avatar
-              username={receiver.username}
-              avatarUrl={receiver.avatar_url}
+              username={safeReceiverName}
+              avatarUrl={receiver?.avatar_url}
               size="lg"
               ring
             />
             <p className="mt-3 text-sm font-semibold text-zinc-200">
-              {receiver.username}
+              {safeReceiverName}
             </p>
             <p className="mt-1 text-xs text-zinc-500">
               雙擊訊息可按愛心、左滑快速回覆、長按開啟功能選單
@@ -858,7 +849,7 @@ export default function ChatWindow({
                   <span className="rounded-2xl border border-zinc-800/80 bg-zinc-900/50 px-3 py-1.5 text-xs italic text-zinc-500">
                     {isMine
                       ? "你已收回一則訊息"
-                      : `${receiver.username} 已收回一則訊息`}
+                      : `${safeReceiverName} 已收回一則訊息`}
                   </span>
                 </div>
               );
@@ -909,8 +900,8 @@ export default function ChatWindow({
                 >
                   {!isMine && (
                     <Avatar
-                      username={receiver.username}
-                      avatarUrl={receiver.avatar_url}
+                      username={safeReceiverName}
+                      avatarUrl={receiver?.avatar_url}
                       size="sm"
                     />
                   )}
@@ -931,7 +922,7 @@ export default function ChatWindow({
                           {repliedMsg
                             ? repliedMsg.sender_id === currentUser.id
                               ? "自己"
-                              : receiver.username
+                              : safeReceiverName
                             : "訊息"}
                           ：
                         </span>
@@ -1057,7 +1048,7 @@ export default function ChatWindow({
                         })}
                       </span>
 
-                      {isMine && settings.readReceiptsEnabled && (
+                      {isMine && settings?.readReceiptsEnabled && (
                         <span className="inline-flex items-center text-indigo-400">
                           {msg.read_at ? (
                             <CheckCheck className="h-3 w-3" />
@@ -1106,8 +1097,8 @@ export default function ChatWindow({
         {isReceiverTyping && (
           <div className="flex items-center gap-2">
             <Avatar
-              username={receiver.username}
-              avatarUrl={receiver.avatar_url}
+              username={safeReceiverName}
+              avatarUrl={receiver?.avatar_url}
               size="sm"
             />
             <div className="flex items-center gap-1 rounded-2xl border border-zinc-800/90 bg-zinc-900 px-3.5 py-2.5">
@@ -1128,7 +1119,7 @@ export default function ChatWindow({
               正在回覆{" "}
               {replyingTo.sender_id === currentUser.id
                 ? "自己"
-                : receiver.username}
+                : safeReceiverName}
             </p>
             <p className="truncate text-xs text-zinc-300">
               {summarizeMessage(replyingTo)}
@@ -1203,7 +1194,7 @@ export default function ChatWindow({
             emitTypingStatus(Boolean(val.trim()));
           }}
           onBlur={() => emitTypingStatus(false)}
-          placeholder={`傳訊息給 ${receiver.username}...`}
+          placeholder={`傳訊息給 ${safeReceiverName}...`}
           className="min-w-0 flex-1 rounded-full border border-zinc-800 bg-zinc-900/90 px-4 py-2 text-base text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-indigo-500 sm:text-sm"
         />
 
