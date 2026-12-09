@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   Bell,
   BellRing,
+  Calendar,
   Camera,
   Check,
   CheckCheck,
@@ -22,6 +23,7 @@ import {
   Send,
   Settings,
   Smartphone,
+  Sparkles,
   Type,
   UserCheck,
   UserPlus,
@@ -67,13 +69,15 @@ interface BeforeInstallPromptEvent extends Event {
 
 interface InAppNotificationBanner {
   id: string;
-  type: "message" | "friend_request";
+  type: "message" | "friend_request" | "system";
   senderId: string;
   senderName: string;
   senderAvatar?: string | null;
   preview: string;
   createdAt: string;
 }
+
+type CategoryFilter = "all" | "online" | "unread";
 
 const LANGUAGE_OPTIONS: { code: AppLanguage; label: string }[] = [
   { code: "zh-TW", label: "繁體中文" },
@@ -135,6 +139,42 @@ function formatShortTime(isoString?: string): string {
   return `${date.getMonth() + 1}/${date.getDate()}`;
 }
 
+function getMonthKey(isoString?: string): string | null {
+  if (!isoString) return null;
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return null;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function formatMonthLabel(monthKey: string): string {
+  const parts = monthKey.split("-");
+  if (parts.length !== 2) return monthKey;
+  return `${Number(parts[1])}月`;
+}
+
+function FriendListSkeleton() {
+  return (
+    <div className="space-y-2.5 px-3 py-2">
+      {[0, 1, 2, 3, 4].map((idx) => (
+        <div
+          key={idx}
+          style={{ "--stagger-index": idx } as React.CSSProperties}
+          className="jp-waterfall-item jp-glass-card flex items-center gap-3 rounded-2xl p-3"
+        >
+          <div className="jp-shimmer h-11 w-11 shrink-0 rounded-full" />
+          <div className="min-w-0 flex-1 space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <div className="jp-shimmer h-3.5 w-24 rounded-full" />
+              <div className="jp-shimmer h-3 w-10 rounded-full" />
+            </div>
+            <div className="jp-shimmer h-3 w-40 rounded-full" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function Home() {
   const [currentUser, setCurrentUser] = useState<Profile | null>(null);
   const [savedAccounts, setSavedAccounts] = useState<SavedAccount[]>([]);
@@ -163,6 +203,10 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
   const [installPrompt, setInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
+
+  // 分類與月份篩選列狀態（切換時觸發卡片瀑布流進場）
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("all");
+  const [selectedMonth, setSelectedMonth] = useState<string>("all");
 
   const [unreadByFriend, setUnreadByFriend] = useState<Record<string, number>>(
     {}
@@ -222,7 +266,6 @@ export default function Home() {
   const longPressTriggeredRef = useRef(false);
 
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
-  const [avatarMessage, setAvatarMessage] = useState("");
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -243,8 +286,23 @@ export default function Home() {
     if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
     bannerTimerRef.current = setTimeout(() => {
       setInAppBanner((prev) => (prev?.id === banner.id ? null : prev));
-    }, 4500);
+    }, 3600);
   }, []);
+
+  const showSystemToast = useCallback(
+    (title: string, preview: string, avatar?: string | null) => {
+      triggerInAppBanner({
+        id: `sys-${Date.now()}`,
+        type: "system",
+        senderId: "",
+        senderName: title,
+        senderAvatar: avatar || null,
+        preview,
+        createdAt: new Date().toISOString(),
+      });
+    },
+    [triggerInAppBanner]
+  );
 
   const handleOpenChatWithFriend = useCallback((friendId: string) => {
     if (
@@ -403,6 +461,7 @@ export default function Home() {
       setSettings(next);
       settingsRef.current = next;
       saveAppSettings(next);
+      showSystemToast("已儲存設定", "手機系統通知與背景推播已開啟");
 
       await sendMobileSystemNotification({
         title: "Mini Message",
@@ -417,6 +476,7 @@ export default function Home() {
     setSettings(next);
     settingsRef.current = next;
     saveAppSettings(next);
+    showSystemToast("設定已同步儲存", "偏好設定已即時套用至目前裝置");
 
     if (patch.notificationsEnabled) {
       const result = await requestMobileNotificationPermission(currentUser?.id);
@@ -465,18 +525,15 @@ export default function Home() {
     });
 
     if (!sentSystem) {
-      triggerInAppBanner({
-        id: `test-${Date.now()}`,
-        type: "message",
-        senderId: currentUser?.id || "",
-        senderName: "Mini Message",
-        senderAvatar: currentUser?.avatar_url || null,
-        preview:
-          mobileNotifStatus.isIOS && !mobileNotifStatus.isStandalone
-            ? "iPhone 請先按 Safari 分享鍵 →「加入主畫面」即可使用系統通知"
-            : "請先允許瀏覽器的系統通知權限",
-        createdAt: new Date().toISOString(),
-      });
+      showSystemToast(
+        "Mini Message",
+        mobileNotifStatus.isIOS && !mobileNotifStatus.isStandalone
+          ? "iPhone 請先按 Safari 分享鍵 →「加入主畫面」即可使用系統通知"
+          : "請先允許瀏覽器的系統通知權限",
+        currentUser?.avatar_url
+      );
+    } else {
+      showSystemToast("測試推播已發送", "系統通知已成功傳送至本機裝置");
     }
   };
 
@@ -586,6 +643,7 @@ export default function Home() {
   const handleMarkAllAsRead = async () => {
     if (!currentUser) return;
     setUnreadByFriend({});
+    showSystemToast("全部已讀", "所有未讀訊息標記已清除");
     const now = new Date().toISOString();
     await supabase
       .from("messages")
@@ -1067,17 +1125,51 @@ export default function Home() {
     }
   }, [totalBadgeCount]);
 
-  const sortedFriends = useMemo(() => {
-    return [...friends].sort((a, b) => {
-      const timeA = lastMessageByFriend[a.id]?.created_at
-        ? new Date(lastMessageByFriend[a.id].created_at).getTime()
-        : 0;
-      const timeB = lastMessageByFriend[b.id]?.created_at
-        ? new Date(lastMessageByFriend[b.id].created_at).getTime()
-        : 0;
-      return timeB - timeA;
+  // 動態萃取對話月份篩選膠囊清單
+  const availableMonths = useMemo(() => {
+    const set = new Set<string>();
+    Object.values(lastMessageByFriend).forEach((m) => {
+      const key = getMonthKey(m?.created_at);
+      if (key) set.add(key);
     });
-  }, [friends, lastMessageByFriend]);
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [lastMessageByFriend]);
+
+  const sortedFriends = useMemo(() => {
+    return [...friends]
+      .sort((a, b) => {
+        const timeA = lastMessageByFriend[a.id]?.created_at
+          ? new Date(lastMessageByFriend[a.id].created_at).getTime()
+          : 0;
+        const timeB = lastMessageByFriend[b.id]?.created_at
+          ? new Date(lastMessageByFriend[b.id].created_at).getTime()
+          : 0;
+        return timeB - timeA;
+      })
+      .filter((friend) => {
+        if (categoryFilter === "online" && !onlineUserIds[friend.id]) {
+          return false;
+        }
+        if (
+          categoryFilter === "unread" &&
+          (unreadByFriend[friend.id] || 0) <= 0
+        ) {
+          return false;
+        }
+        if (selectedMonth !== "all") {
+          const mKey = getMonthKey(lastMessageByFriend[friend.id]?.created_at);
+          if (mKey !== selectedMonth) return false;
+        }
+        return true;
+      });
+  }, [
+    friends,
+    lastMessageByFriend,
+    categoryFilter,
+    selectedMonth,
+    onlineUserIds,
+    unreadByFriend,
+  ]);
 
   const handleAvatarPointerDown = () => {
     longPressTriggeredRef.current = false;
@@ -1132,6 +1224,11 @@ export default function Home() {
       await loadUserAndFriends(data.session.user, data.session);
       setShowAccountSwitcher(false);
       setIsAddingAccount(false);
+      showSystemToast(
+        "已切換帳戶",
+        `目前使用「${target.username}」身分登入`,
+        target.avatar_url
+      );
     } catch {
       setSavedAccounts(removeSavedAccount(target.id));
       setShowAccountSwitcher(false);
@@ -1161,19 +1258,16 @@ export default function Home() {
     if (!file || !currentUser) return;
 
     if (!file.type.startsWith("image/")) {
-      setAvatarMessage("請選擇圖片檔案");
-      setTimeout(() => setAvatarMessage(""), 3000);
+      showSystemToast("格式不支援", "請選擇圖片檔案");
       return;
     }
 
     if (file.size > 10 * 1024 * 1024) {
-      setAvatarMessage("頭像圖片大小請勿超過 10MB");
-      setTimeout(() => setAvatarMessage(""), 3000);
+      showSystemToast("檔案過大", "頭像圖片大小請勿超過 10MB");
       return;
     }
 
     setUploadingAvatar(true);
-    setAvatarMessage("");
 
     try {
       const ext = file.name.includes(".")
@@ -1209,12 +1303,10 @@ export default function Home() {
       setSavedAccounts(
         updateSavedAccountProfile(currentUser.id, { avatar_url: newAvatarUrl })
       );
-      setAvatarMessage("頭像已更新");
-      setTimeout(() => setAvatarMessage(""), 2500);
+      showSystemToast("頭像已發布更新", "你的新大頭貼已同步至雲端", newAvatarUrl);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "頭像上傳失敗";
-      setAvatarMessage(`上傳失敗：${msg}`);
-      setTimeout(() => setAvatarMessage(""), 4000);
+      showSystemToast("頭像上傳失敗", msg);
     } finally {
       setUploadingAvatar(false);
     }
@@ -1228,6 +1320,7 @@ export default function Home() {
       status: "pending",
     } as never);
     if (settings.sendSoundEnabled) playSendChime();
+    showSystemToast("已送出好友邀請", "對方確認後即可開始即時聊天");
     await syncFriendData(currentUser.id);
   };
 
@@ -1238,6 +1331,7 @@ export default function Home() {
       .update({ status: "accepted" } as never)
       .eq("id", friendshipId);
     if (settings.sendSoundEnabled) playSendChime();
+    showSystemToast("已成為好友", "現在可以開始傳送訊息了");
     await syncFriendData(currentUser.id);
   };
 
@@ -1320,17 +1414,30 @@ export default function Home() {
 
   if (loading) {
     return (
-      <div className="box-border flex h-[100dvh] w-full max-w-[100vw] items-center justify-center overflow-hidden bg-black px-4">
-        <Loader2 className="h-6 w-6 animate-spin text-[#8b5cf6]" />
+      <div className="box-border flex h-[100dvh] w-full max-w-[100vw] flex-col bg-[#07060a] pt-[env(safe-area-inset-top)]">
+        <div className="jp-glass-nav flex items-center justify-between px-4 py-3.5">
+          <div className="flex items-center gap-3">
+            <div className="jp-shimmer h-9 w-9 rounded-full" />
+            <div className="jp-shimmer h-10 w-10 rounded-full" />
+            <div className="space-y-1.5">
+              <div className="jp-shimmer h-4 w-24 rounded-full" />
+              <div className="jp-shimmer h-2.5 w-32 rounded-full" />
+            </div>
+          </div>
+          <div className="jp-shimmer h-8 w-20 rounded-full" />
+        </div>
+        <div className="mx-auto w-full max-w-md pt-3">
+          <FriendListSkeleton />
+        </div>
       </div>
     );
   }
 
   if (!currentUser || isAddingAccount) {
     return (
-      <div className="relative box-border flex h-[100dvh] w-full max-w-[100vw] flex-col items-center justify-center overflow-hidden bg-black px-4">
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_20%,rgba(139,92,246,0.14),transparent_55%)]" />
-        <div className="relative w-full max-w-sm rounded-3xl border border-white/10 bg-[#121215]/90 p-7 shadow-[0_24px_60px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-2xl">
+      <div className="relative box-border flex h-[100dvh] w-full max-w-[100vw] flex-col items-center justify-center overflow-hidden bg-[#07060a] px-4">
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_18%,rgba(219,39,119,0.22),transparent_52%),radial-gradient(circle_at_80%_75%,rgba(124,58,237,0.18),transparent_50%)]" />
+        <div className="jp-glass-card relative w-full max-w-sm rounded-3xl p-7">
           {currentUser && isAddingAccount && (
             <button
               type="button"
@@ -1338,31 +1445,33 @@ export default function Home() {
                 setIsAddingAccount(false);
                 setAuthError("");
               }}
-              className="mb-4 inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.06] px-3 py-1 text-xs text-white transition hover:bg-white/[0.12]"
+              className="jp-spring jp-glass-pill mb-4 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs text-white"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              {currentUser.username || "返回"}
+              <span className="jp-title-nowrap">
+                {currentUser.username || "返回"}
+              </span>
             </button>
           )}
 
           <div className="mb-6 flex flex-col items-center text-center">
-            <div className="mb-3 rounded-2xl bg-gradient-to-tr from-amber-500 via-fuchsia-500 to-indigo-500 p-[2px] shadow-[0_6px_24px_rgba(168,85,247,0.3)]">
-              <div className="flex h-14 w-14 items-center justify-center rounded-[14px] bg-black text-white">
-                <MessageCircle className="h-7 w-7 text-[#a855f7]" />
+            <div className="mb-3 rounded-2xl bg-gradient-to-tr from-rose-500 via-fuchsia-500 to-violet-500 p-[2px] shadow-[0_8px_28px_rgba(219,39,119,0.38)]">
+              <div className="flex h-14 w-14 items-center justify-center rounded-[14px] bg-[#0b0a10] text-white">
+                <MessageCircle className="h-7 w-7 text-[#f472b6]" />
               </div>
             </div>
-            <h1 className="text-2xl font-bold tracking-tight text-white">
+            <h1 className="jp-title-nowrap text-2xl font-extrabold tracking-tight text-white">
               Mini Message
             </h1>
-            <p className="mt-1 text-xs text-[#a1a1aa]">
-              {isSignUp ? "建立個人檔案，搜尋好友開始聊天" : "登入你的深色通訊空間"}
+            <p className="mt-1 text-xs text-[#b4adc2]">
+              {isSignUp ? "建立個人檔案，搜尋好友開始聊天" : "登入你的日系深邃通訊空間"}
             </p>
           </div>
 
           <form onSubmit={handleAuth} className="space-y-4">
             {isSignUp && (
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-[#a1a1aa]">
+                <label className="mb-1.5 block text-xs font-medium text-[#b4adc2]">
                   顯示名稱
                 </label>
                 <input
@@ -1371,13 +1480,13 @@ export default function Home() {
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="例如：小明"
-                  className="w-full rounded-xl border border-white/10 bg-[#18181c] px-3.5 py-2.5 text-base text-white placeholder-[#71717a] outline-none transition focus:border-[#8b5cf6] sm:text-sm"
+                  className="w-full rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-2.5 text-base text-white placeholder-[#787189] outline-none transition focus:border-[#f472b6] sm:text-sm"
                 />
               </div>
             )}
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-[#a1a1aa]">
+              <label className="mb-1.5 block text-xs font-medium text-[#b4adc2]">
                 Email
               </label>
               <input
@@ -1386,12 +1495,12 @@ export default function Home() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
-                className="w-full rounded-xl border border-white/10 bg-[#18181c] px-3.5 py-2.5 text-base text-white placeholder-[#71717a] outline-none transition focus:border-[#8b5cf6] sm:text-sm"
+                className="w-full rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-2.5 text-base text-white placeholder-[#787189] outline-none transition focus:border-[#f472b6] sm:text-sm"
               />
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-[#a1a1aa]">
+              <label className="mb-1.5 block text-xs font-medium text-[#b4adc2]">
                 密碼（至少 6 個字元）
               </label>
               <input
@@ -1401,12 +1510,12 @@ export default function Home() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                className="w-full rounded-xl border border-white/10 bg-[#18181c] px-3.5 py-2.5 text-base text-white placeholder-[#71717a] outline-none transition focus:border-[#8b5cf6] sm:text-sm"
+                className="w-full rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-2.5 text-base text-white placeholder-[#787189] outline-none transition focus:border-[#f472b6] sm:text-sm"
               />
             </div>
 
             {authError && (
-              <p className="rounded-xl border border-rose-900/60 bg-rose-950/60 p-2.5 text-xs text-rose-300">
+              <p className="rounded-xl border border-rose-500/30 bg-rose-950/60 p-2.5 text-xs text-rose-200">
                 {authError}
               </p>
             )}
@@ -1414,7 +1523,7 @@ export default function Home() {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full rounded-xl bg-gradient-to-r from-[#8b5cf6] via-[#7c3aed] to-[#6d28d9] py-2.5 text-sm font-semibold text-white shadow-[0_6px_20px_rgba(124,58,237,0.4)] transition hover:brightness-110 active:scale-[0.99] disabled:opacity-50"
+              className="jp-spring jp-glass-pill-active w-full rounded-xl py-2.5 text-sm font-bold text-white disabled:opacity-50"
             >
               {submitting ? "..." : isSignUp ? "註冊並登入" : "登入"}
             </button>
@@ -1424,7 +1533,7 @@ export default function Home() {
             <button
               type="button"
               onClick={handleInstallClick}
-              className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.05] py-2 text-xs font-medium text-[#38bdf8] transition hover:bg-white/[0.1]"
+              className="jp-spring jp-glass-pill mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-medium text-[#f9a8d4]"
             >
               <Download className="h-3.5 w-3.5" />
               下載安裝到桌面／主畫面
@@ -1438,7 +1547,7 @@ export default function Home() {
                 setIsSignUp(!isSignUp);
                 setAuthError("");
               }}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#c084fc] hover:text-white"
+              className="jp-spring inline-flex items-center gap-1.5 text-xs font-semibold text-[#f472b6] hover:text-white"
             >
               <UserPlus className="h-3.5 w-3.5" />
               {isSignUp ? "已有帳號？點此登入" : "還沒有帳號？免費註冊"}
@@ -1486,38 +1595,51 @@ export default function Home() {
     mobileNotifStatus.isIOS &&
     !mobileNotifStatus.isStandalone;
 
+  const filterSequenceKey = `${categoryFilter}-${selectedMonth}`;
+
   return (
-    <main className="relative box-border flex h-[100dvh] w-full max-w-[100vw] overflow-hidden bg-black pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
+    <main className="relative box-border flex h-[100dvh] w-full max-w-[100vw] overflow-hidden bg-[#07060a] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
+      {/* 螢幕上方懸浮雙層高光 Toast 通知膠囊 */}
       {inAppBanner && (
-        <div className="fixed left-1/2 top-4 z-50 w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2">
+        <div className="jp-toast-capsule fixed left-1/2 top-4 z-50 w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2">
           <div
             onClick={() => {
               const targetBanner = inAppBanner;
               setInAppBanner(null);
               if (targetBanner.type === "message" && targetBanner.senderId) {
                 handleOpenChatWithFriend(targetBanner.senderId);
-              } else {
+              } else if (targetBanner.type === "friend_request") {
                 handleCloseChatToHome();
               }
             }}
-            className="flex cursor-pointer items-center gap-3 rounded-2xl border border-white/10 bg-[#1c1c20]/95 p-3 shadow-[0_16px_40px_rgba(0,0,0,0.85)] backdrop-blur-2xl transition hover:border-[#8b5cf6]"
+            className="jp-spring jp-glass-card flex cursor-pointer items-center gap-3 rounded-full px-3.5 py-2.5"
           >
-            <Avatar
-              username={inAppBanner.senderName || "新通知"}
-              avatarUrl={inAppBanner.senderAvatar}
-              size="md"
-              ring
-            />
+            {inAppBanner.type === "system" ? (
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-[#db2777] to-[#9333ea] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]">
+                <Sparkles className="h-4 w-4" />
+              </div>
+            ) : (
+              <Avatar
+                username={inAppBanner.senderName || "新通知"}
+                avatarUrl={inAppBanner.senderAvatar}
+                size="sm"
+                ring
+              />
+            )}
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-2">
-                <p className="truncate text-xs font-bold text-white">
+                <p className="jp-title-nowrap truncate text-xs font-bold text-white">
                   {inAppBanner.senderName}
                 </p>
-                <span className="shrink-0 rounded-full bg-[#8b5cf6]/20 px-2 py-0.5 text-[10px] font-semibold text-[#c084fc]">
-                  {inAppBanner.type === "message" ? "新訊息" : "好友邀請"}
+                <span className="jp-title-nowrap shrink-0 rounded-full bg-pink-500/20 px-2 py-0.5 text-[10px] font-semibold text-[#f9a8d4]">
+                  {inAppBanner.type === "message"
+                    ? "新訊息"
+                    : inAppBanner.type === "friend_request"
+                    ? "好友邀請"
+                    : "已完成"}
                 </span>
               </div>
-              <p className="mt-0.5 truncate text-xs text-[#d4d4d8]">
+              <p className="mt-0.5 truncate text-[11px] text-[#d8d2e5]">
                 {inAppBanner.preview}
               </p>
             </div>
@@ -1527,35 +1649,36 @@ export default function Home() {
                 e.stopPropagation();
                 setInAppBanner(null);
               }}
-              className="shrink-0 rounded-full p-1 text-[#a1a1aa] hover:bg-white/[0.08] hover:text-white"
+              className="jp-spring shrink-0 rounded-full p-1 text-[#b4adc2] hover:bg-white/10 hover:text-white"
             >
-              <X className="h-4 w-4" />
+              <X className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
       )}
 
-      <div className="flex h-full w-full min-w-0 overflow-hidden bg-black">
+      <div className="flex h-full w-full min-w-0 overflow-hidden bg-[#07060a]">
         <aside
-          className={`relative flex min-w-0 w-full flex-col border-r border-white/[0.06] bg-black md:w-80 lg:w-96 ${
+          className={`relative flex min-w-0 w-full flex-col border-r border-white/[0.08] bg-[#07060a] md:w-80 lg:w-96 ${
             selectedUser ? "hidden md:flex" : "flex"
           }`}
         >
-          {/* 頂部微光環境暈染 */}
-          <div className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-[radial-gradient(ellipse_at_top,rgba(139,92,246,0.09),transparent_70%)]" />
+          {/* 日系莓果柔光環境背景 */}
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-44 bg-[radial-gradient(ellipse_at_top,rgba(219,39,119,0.16),transparent_72%)]" />
 
-          <div className="relative z-10 border-b border-white/[0.06] px-3.5 py-3.5">
+          {/* 懸浮雙層高光導覽列 */}
+          <div className="jp-glass-nav relative z-10 px-3.5 py-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => setShowSettingsModal(true)}
-                  className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/[0.08] bg-[#18181c] text-white transition hover:bg-[#232329] active:scale-90"
+                  className="jp-spring jp-glass-pill relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white"
                   title={t.settingsTitle}
                 >
                   <Settings className="h-4 w-4" />
                   {showEnableSystemNotifBar && (
-                    <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-black" />
+                    <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-[#f472b6] ring-2 ring-[#07060a]" />
                   )}
                 </button>
 
@@ -1580,7 +1703,7 @@ export default function Home() {
                   }}
                   onClick={handleAvatarClick}
                   disabled={uploadingAvatar}
-                  className="group relative shrink-0 select-none rounded-full focus:outline-none active:scale-95"
+                  className="jp-spring group relative shrink-0 select-none rounded-full focus:outline-none"
                 >
                   <Avatar
                     username={safeCurrentUsername}
@@ -1588,7 +1711,7 @@ export default function Home() {
                     size="md"
                     ring
                   />
-                  <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-black bg-gradient-to-tr from-[#2563eb] to-[#38bdf8] text-white shadow">
+                  <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-[#07060a] bg-gradient-to-tr from-[#db2777] to-[#9333ea] text-white shadow">
                     {uploadingAvatar ? (
                       <Loader2 className="h-2.5 w-2.5 animate-spin" />
                     ) : (
@@ -1601,34 +1724,36 @@ export default function Home() {
                   <button
                     type="button"
                     onClick={() => setShowAccountSwitcher(true)}
-                    className="flex max-w-full items-center gap-1 text-left text-base font-bold tracking-tight text-white transition hover:text-[#c084fc]"
+                    className="jp-spring flex max-w-full items-center gap-1 text-left text-base font-extrabold tracking-tight text-white transition hover:text-[#f9a8d4]"
                   >
-                    <span className="truncate">{safeCurrentUsername}</span>
-                    <ChevronDown className="h-4 w-4 shrink-0 text-[#8e8e93]" />
+                    <span className="jp-title-nowrap truncate">
+                      {safeCurrentUsername}
+                    </span>
+                    <ChevronDown className="h-4 w-4 shrink-0 text-[#b4adc2]" />
                   </button>
-                  <p className="truncate text-[11px] text-[#71717a]">
+                  <p className="truncate text-[11px] text-[#8f87a1]">
                     {t.longPressHint}
                   </p>
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center gap-0.5">
+              <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
                   onClick={() => setShowSettingsModal(true)}
-                  className="relative flex h-8 w-8 items-center justify-center rounded-full text-white transition hover:bg-white/[0.08] active:scale-90"
+                  className="jp-spring relative flex h-8 w-8 items-center justify-center rounded-full text-white hover:bg-white/[0.08]"
                   title="手機系統通知設定"
                 >
                   <Bell
                     className={`h-4 w-4 ${
                       mobileNotifStatus.permission === "granted" &&
                       settings.notificationsEnabled
-                        ? "text-[#c084fc]"
-                        : "text-[#8e8e93]"
+                        ? "text-[#f472b6]"
+                        : "text-[#9d95ae]"
                     }`}
                   />
                   {totalUnreadMessages > 0 && (
-                    <span className="absolute right-0.5 top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-gradient-to-r from-[#f43f5e] to-[#ec4899] px-1 text-[9px] font-bold text-white shadow">
+                    <span className="absolute right-0.5 top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-gradient-to-r from-[#db2777] to-[#9333ea] px-1 text-[9px] font-bold text-white shadow">
                       {totalUnreadMessages > 99 ? "99+" : totalUnreadMessages}
                     </span>
                   )}
@@ -1637,7 +1762,7 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={toggleFullscreen}
-                  className="flex h-8 w-8 items-center justify-center rounded-full text-white/90 transition hover:bg-white/[0.08] active:scale-90"
+                  className="jp-spring flex h-8 w-8 items-center justify-center rounded-full text-white/90 hover:bg-white/[0.08]"
                   title={isFullscreen ? "退出全螢幕" : "進入全螢幕"}
                 >
                   {isFullscreen ? (
@@ -1651,7 +1776,7 @@ export default function Home() {
                   <button
                     type="button"
                     onClick={handleInstallClick}
-                    className="flex h-8 w-8 items-center justify-center rounded-full text-[#38bdf8] transition hover:bg-white/[0.08] active:scale-90"
+                    className="jp-spring flex h-8 w-8 items-center justify-center rounded-full text-[#f472b6] hover:bg-white/[0.08]"
                   >
                     <Download className="h-4 w-4" />
                   </button>
@@ -1660,32 +1785,26 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="flex h-8 w-8 items-center justify-center rounded-full text-[#8e8e93] transition hover:bg-white/[0.08] hover:text-rose-400 active:scale-90"
+                  className="jp-spring flex h-8 w-8 items-center justify-center rounded-full text-[#9d95ae] hover:bg-white/[0.08] hover:text-rose-400"
                 >
                   <LogOut className="h-4 w-4" />
                 </button>
               </div>
             </div>
-
-            {avatarMessage && (
-              <p className="mt-2 rounded-xl border border-white/[0.08] bg-[#18181c] px-2.5 py-1 text-[11px] text-[#c084fc]">
-                {avatarMessage}
-              </p>
-            )}
           </div>
 
           {showEnableSystemNotifBar && (
-            <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] bg-[#131317] px-3.5 py-2.5">
+            <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] bg-[#14101c]/90 px-3.5 py-2.5 backdrop-blur-xl">
               <div className="flex min-w-0 items-center gap-2">
-                <Smartphone className="h-4 w-4 shrink-0 text-[#38bdf8]" />
-                <p className="truncate text-xs font-medium text-[#e4e4e7]">
+                <Smartphone className="h-4 w-4 shrink-0 text-[#f472b6]" />
+                <p className="truncate text-xs font-medium text-[#ece7f5]">
                   開啟手機系統通知，關閉軟體也能收訊息
                 </p>
               </div>
               <button
                 type="button"
                 onClick={handleEnableMobileNotifications}
-                className="shrink-0 rounded-full bg-gradient-to-r from-[#2563eb] to-[#38bdf8] px-3 py-1 text-xs font-semibold text-white shadow transition hover:brightness-110"
+                className="jp-spring jp-glass-pill-active jp-title-nowrap shrink-0 rounded-full px-3 py-1 text-xs font-semibold text-white"
               >
                 立即允許
               </button>
@@ -1693,29 +1812,30 @@ export default function Home() {
           )}
 
           {showIOSAddToHomeHint && (
-            <div className="flex items-center gap-2 border-b border-white/[0.06] bg-[#131317] px-3.5 py-2 text-[11px] text-amber-200">
-              <Smartphone className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+            <div className="flex items-center gap-2 border-b border-white/[0.08] bg-[#14101c]/90 px-3.5 py-2 text-[11px] text-pink-200 backdrop-blur-xl">
+              <Smartphone className="h-3.5 w-3.5 shrink-0 text-[#f472b6]" />
               <span>
                 iPhone 請點 Safari 底部「分享」→「加入主畫面」，即可開啟手機系統通知
               </span>
             </div>
           )}
 
-          <div className="px-3 py-2.5">
-            <div className="relative flex items-center">
-              <Search className="pointer-events-none absolute left-3.5 h-4 w-4 text-[#71717a]" />
+          {/* 搜尋輸入膠囊 */}
+          <div className="px-3 pt-2.5">
+            <div className="jp-glass-pill relative flex items-center rounded-full">
+              <Search className="pointer-events-none absolute left-3.5 h-4 w-4 text-[#9d95ae]" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={t.searchPlaceholder}
-                className="w-full rounded-full border border-white/[0.07] bg-[#161619] py-2 pl-10 pr-8 text-base text-white placeholder-[#71717a] outline-none transition focus:border-[#8b5cf6]/50 sm:text-sm"
+                className="w-full bg-transparent py-2 pl-10 pr-8 text-base text-white placeholder-[#877f99] outline-none sm:text-sm"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery("")}
-                  className="absolute right-3 rounded-full p-0.5 text-[#8e8e93] hover:text-white"
+                  className="jp-spring absolute right-3 rounded-full p-0.5 text-[#9d95ae] hover:text-white"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -1723,21 +1843,92 @@ export default function Home() {
             </div>
           </div>
 
+          {/* 分類與月份雙層高光篩選列（切換時觸發下方卡片瀑布流進場） */}
+          {!searchQuery.trim() && (
+            <div className="flex items-center gap-2 overflow-x-auto px-3 py-2.5">
+              {(
+                [
+                  { id: "all", label: "全部", count: friends.length },
+                  { id: "online", label: "線上", count: onlineFriends.length },
+                  {
+                    id: "unread",
+                    label: "未讀",
+                    count: Object.keys(unreadByFriend).length,
+                  },
+                ] as { id: CategoryFilter; label: string; count: number }[]
+              ).map((tab) => {
+                const active = categoryFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setCategoryFilter(tab.id)}
+                    className={`jp-spring jp-title-nowrap inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ${
+                      active
+                        ? "jp-glass-pill-active text-white"
+                        : "jp-glass-pill text-[#cfc8de] hover:text-white"
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    {tab.count > 0 && (
+                      <span
+                        className={`rounded-full px-1.5 py-0.2 text-[10px] ${
+                          active
+                            ? "bg-white/25 text-white"
+                            : "bg-white/[0.08] text-[#b4adc2]"
+                        }`}
+                      >
+                        {tab.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+
+              {availableMonths.length > 0 && (
+                <div className="mx-0.5 h-4 w-[1px] shrink-0 bg-white/15" />
+              )}
+
+              {availableMonths.map((monthKey) => {
+                const active = selectedMonth === monthKey;
+                return (
+                  <button
+                    key={monthKey}
+                    type="button"
+                    onClick={() =>
+                      setSelectedMonth((prev) =>
+                        prev === monthKey ? "all" : monthKey
+                      )
+                    }
+                    className={`jp-spring jp-title-nowrap inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold ${
+                      active
+                        ? "jp-glass-pill-active text-white"
+                        : "jp-glass-pill text-[#cfc8de] hover:text-white"
+                    }`}
+                  >
+                    <Calendar className="h-3 w-3 opacity-80" />
+                    <span>{formatMonthLabel(monthKey)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <div className="flex-1 overflow-y-auto">
             {searchQuery.trim() ? (
               <div className="p-3">
-                <p className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-[#71717a]">
+                <p className="jp-title-nowrap mb-2.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-[#9d95ae]">
                   {t.searchResults}
                 </p>
                 {searching ? (
-                  <p className="py-6 text-center text-xs text-[#71717a]">...</p>
+                  <FriendListSkeleton />
                 ) : searchResults.length === 0 ? (
-                  <p className="py-6 text-center text-xs text-[#71717a]">
+                  <p className="py-6 text-center text-xs text-[#8f87a1]">
                     「{searchQuery.trim()}」— 0
                   </p>
                 ) : (
-                  <div className="space-y-1.5">
-                    {searchResults.map((person) => {
+                  <div className="space-y-2">
+                    {searchResults.map((person, idx) => {
                       const relation = getRelationWith(person.id);
                       const isFriend = relation?.status === "accepted";
                       const isIncoming =
@@ -1750,7 +1941,10 @@ export default function Home() {
                       return (
                         <div
                           key={person.id}
-                          className="flex items-center justify-between rounded-2xl border border-white/[0.06] bg-[#141417] px-3 py-2.5"
+                          style={
+                            { "--stagger-index": idx } as React.CSSProperties
+                          }
+                          className="jp-waterfall-item jp-glass-card flex items-center justify-between rounded-2xl px-3.5 py-2.5"
                         >
                           <div className="flex min-w-0 items-center gap-2.5">
                             <Avatar
@@ -1758,7 +1952,7 @@ export default function Home() {
                               avatarUrl={person.avatar_url}
                               size="sm"
                             />
-                            <p className="truncate text-sm font-medium text-white">
+                            <p className="jp-title-nowrap truncate text-sm font-semibold text-white">
                               {person.username || "用戶"}
                             </p>
                           </div>
@@ -1770,7 +1964,7 @@ export default function Home() {
                                 handleOpenChatWithFriend(person.id);
                                 setSearchQuery("");
                               }}
-                              className="rounded-full border border-white/10 bg-white/[0.08] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-white/[0.15]"
+                              className="jp-spring jp-glass-pill jp-title-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold text-white"
                             >
                               {t.messageBtn}
                             </button>
@@ -1778,7 +1972,7 @@ export default function Home() {
                             <button
                               type="button"
                               onClick={() => handleAcceptRequest(relation.id)}
-                              className="rounded-full bg-gradient-to-r from-[#2563eb] to-[#38bdf8] px-3.5 py-1.5 text-xs font-semibold text-white"
+                              className="jp-spring jp-glass-pill-active jp-title-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold text-white"
                             >
                               {t.acceptBtn}
                             </button>
@@ -1788,7 +1982,7 @@ export default function Home() {
                               onClick={() =>
                                 handleRemoveFriendship(relation.id)
                               }
-                              className="rounded-full bg-white/[0.06] px-3 py-1.5 text-xs text-[#a1a1aa] hover:text-rose-300"
+                              className="jp-spring jp-glass-pill jp-title-nowrap rounded-full px-3 py-1.5 text-xs text-[#b4adc2] hover:text-rose-300"
                             >
                               {t.sentBtn}
                             </button>
@@ -1796,7 +1990,7 @@ export default function Home() {
                             <button
                               type="button"
                               onClick={() => handleSendFriendRequest(person.id)}
-                              className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-[#7c3aed] to-[#3b82f6] px-3.5 py-1.5 text-xs font-semibold text-white shadow"
+                              className="jp-spring jp-glass-pill-active jp-title-nowrap inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-semibold text-white"
                             >
                               <UserPlus className="h-3.5 w-3.5" />
                               {t.addFriendBtn}
@@ -1810,25 +2004,28 @@ export default function Home() {
               </div>
             ) : (
               <>
-                {onlineFriends.length > 0 && (
-                  <div className="px-3 py-2">
-                    <div className="flex items-center gap-3.5 overflow-x-auto pb-1">
-                      {onlineFriends.map((friend) => (
+                {onlineFriends.length > 0 && categoryFilter === "all" && (
+                  <div className="px-3 pb-2 pt-0.5">
+                    <div className="flex items-center gap-3 overflow-x-auto pb-1">
+                      {onlineFriends.map((friend, idx) => (
                         <button
                           key={friend.id}
                           type="button"
+                          style={
+                            { "--stagger-index": idx } as React.CSSProperties
+                          }
                           onClick={() => handleOpenChatWithFriend(friend.id)}
-                          className="group flex w-16 shrink-0 flex-col items-center gap-1.5 text-center transition active:scale-95"
+                          className="jp-spring jp-waterfall-item group flex w-16 shrink-0 flex-col items-center gap-1.5 text-center"
                         >
-                          <div className="relative">
+                          <div className="relative rounded-full p-0.5 ring-1 ring-pink-400/30">
                             <Avatar
                               username={friend.username || "好友"}
                               avatarUrl={friend.avatar_url}
                               size="lg"
                             />
-                            <span className="absolute bottom-0.5 right-0.5 h-3.5 w-3.5 rounded-full border-2 border-black bg-[#1cd14f] shadow-[0_0_8px_rgba(28,209,79,0.65)]" />
+                            <span className="absolute bottom-0.5 right-0.5 h-3.5 w-3.5 rounded-full border-2 border-[#07060a] bg-[#22c55e] shadow-[0_0_10px_rgba(34,197,94,0.75)]" />
                           </div>
-                          <span className="w-full truncate text-xs text-[#d4d4d8]">
+                          <span className="jp-title-nowrap w-full truncate text-xs font-medium text-[#e4dff0]">
                             {friend.username || "好友"}
                           </span>
                         </button>
@@ -1838,63 +2035,67 @@ export default function Home() {
                 )}
 
                 {incomingRequests.length > 0 && (
-                  <div className="border-y border-white/[0.06] bg-[#111114] p-3">
-                    <div className="mb-2 flex items-center justify-between px-1">
-                      <span className="text-xs font-semibold text-[#38bdf8]">
-                        {t.friendRequests}（{incomingRequests.length}）
-                      </span>
-                    </div>
-                    <div className="space-y-2">
-                      {incomingRequests.map((req) => {
-                        const sender = incomingProfiles[req.requester_id];
-                        if (!sender) return null;
-                        return (
-                          <div
-                            key={req.id}
-                            className="flex items-center justify-between rounded-2xl border border-white/[0.06] bg-[#18181c] px-3 py-2"
-                          >
-                            <div className="flex min-w-0 items-center gap-2.5">
-                              <Avatar
-                                username={sender.username || "用戶"}
-                                avatarUrl={sender.avatar_url}
-                                size="sm"
-                              />
-                              <p className="truncate text-xs font-semibold text-white">
-                                {sender.username || "用戶"}
-                              </p>
+                  <div className="px-3 py-2">
+                    <div className="jp-glass-card rounded-2xl p-3">
+                      <div className="mb-2 flex items-center justify-between px-0.5">
+                        <span className="jp-title-nowrap text-xs font-bold text-[#f9a8d4]">
+                          {t.friendRequests}（{incomingRequests.length}）
+                        </span>
+                      </div>
+                      <div className="space-y-2">
+                        {incomingRequests.map((req) => {
+                          const sender = incomingProfiles[req.requester_id];
+                          if (!sender) return null;
+                          return (
+                            <div
+                              key={req.id}
+                              className="flex items-center justify-between rounded-xl border border-white/[0.08] bg-white/[0.03] px-2.5 py-2"
+                            >
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                <Avatar
+                                  username={sender.username || "用戶"}
+                                  avatarUrl={sender.avatar_url}
+                                  size="sm"
+                                />
+                                <p className="jp-title-nowrap truncate text-xs font-semibold text-white">
+                                  {sender.username || "用戶"}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleAcceptRequest(req.id)}
+                                  className="jp-spring jp-glass-pill-active jp-title-nowrap inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold text-white"
+                                >
+                                  <Check className="h-3 w-3" />
+                                  {t.acceptBtn}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleRemoveFriendship(req.id)
+                                  }
+                                  className="jp-spring rounded-full bg-white/[0.08] p-1.5 text-[#b4adc2] hover:text-rose-300"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
                             </div>
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => handleAcceptRequest(req.id)}
-                                className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-[#2563eb] to-[#38bdf8] px-3 py-1 text-xs font-semibold text-white"
-                              >
-                                <Check className="h-3 w-3" />
-                                {t.acceptBtn}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveFriendship(req.id)}
-                                className="rounded-full bg-white/[0.08] p-1.5 text-[#a1a1aa] hover:text-rose-300"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
                 )}
 
-                <div className="px-2.5 py-1.5">
-                  <div className="mb-1.5 flex items-center justify-between px-2 py-1">
+                <div className="px-3 py-1.5">
+                  <div className="mb-2 flex items-center justify-between px-1 py-0.5">
                     <div className="flex items-center gap-2">
-                      <span className="text-sm font-bold tracking-tight text-white">
+                      <span className="jp-title-nowrap text-sm font-extrabold tracking-tight text-white">
                         {t.messagesHeader}
                       </span>
                       {totalUnreadMessages > 0 && (
-                        <span className="rounded-full bg-gradient-to-r from-[#8b5cf6] to-[#3b82f6] px-2 py-0.5 text-[10px] font-bold text-white shadow">
+                        <span className="jp-glass-pill-active rounded-full px-2 py-0.5 text-[10px] font-bold text-white">
                           {totalUnreadMessages}
                         </span>
                       )}
@@ -1904,7 +2105,7 @@ export default function Home() {
                       <button
                         type="button"
                         onClick={handleMarkAllAsRead}
-                        className="text-xs font-medium text-[#38bdf8] hover:text-white"
+                        className="jp-spring jp-title-nowrap text-xs font-semibold text-[#f472b6] hover:text-white"
                       >
                         全部已讀
                       </button>
@@ -1912,24 +2113,29 @@ export default function Home() {
                   </div>
 
                   {sortedFriends.length === 0 ? (
-                    <div className="px-4 py-12 text-center">
-                      <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.08] bg-[#161619] text-[#8e8e93]">
+                    <div className="jp-glass-card mt-2 rounded-3xl px-4 py-12 text-center">
+                      <div className="jp-glass-pill mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl text-[#f472b6]">
                         <Users className="h-6 w-6" />
                       </div>
-                      <p className="text-sm font-medium text-white">
-                        {t.noFriendsTitle}
+                      <p className="jp-title-nowrap text-sm font-bold text-white">
+                        {categoryFilter !== "all" || selectedMonth !== "all"
+                          ? "目前篩選條件下沒有對話"
+                          : t.noFriendsTitle}
                       </p>
-                      <p className="mt-1 text-xs leading-relaxed text-[#71717a]">
-                        {t.noFriendsDesc}
+                      <p className="mt-1 text-xs leading-relaxed text-[#9d95ae]">
+                        {categoryFilter !== "all" || selectedMonth !== "all"
+                          ? "點選上方「全部」即可檢視所有好友訊息"
+                          : t.noFriendsDesc}
                       </p>
                     </div>
                   ) : (
-                    <div className="space-y-1">
-                      {sortedFriends.map((friend) => {
+                    <div key={filterSequenceKey} className="space-y-2 pb-4">
+                      {sortedFriends.map((friend, idx) => {
                         const unreadCount = unreadByFriend[friend.id] || 0;
                         const lastMsg = lastMessageByFriend[friend.id];
                         const hasUnread = unreadCount > 0;
                         const isOnline = Boolean(onlineUserIds[friend.id]);
+                        const isSelected = selectedUser?.id === friend.id;
 
                         const lastPreviewText = lastMsg
                           ? `${
@@ -1941,11 +2147,14 @@ export default function Home() {
                           <button
                             key={friend.id}
                             type="button"
+                            style={
+                              { "--stagger-index": idx } as React.CSSProperties
+                            }
                             onClick={() => handleOpenChatWithFriend(friend.id)}
-                            className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition duration-150 active:scale-[0.99] ${
-                              selectedUser?.id === friend.id
-                                ? "border border-white/[0.08] bg-[#18181c]"
-                                : "hover:bg-white/[0.04]"
+                            className={`jp-waterfall-item jp-spring jp-glass-card flex w-full items-center gap-3 rounded-2xl px-3.5 py-3 text-left ${
+                              isSelected
+                                ? "ring-1 ring-[#f472b6]/60"
+                                : "hover:border-white/20"
                             }`}
                           >
                             <div className="relative shrink-0">
@@ -1955,7 +2164,7 @@ export default function Home() {
                                 size="md"
                               />
                               {isOnline && (
-                                <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-black bg-[#1cd14f] shadow-[0_0_8px_rgba(28,209,79,0.6)]" />
+                                <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-[#0e0c14] bg-[#22c55e] shadow-[0_0_8px_rgba(34,197,94,0.75)]" />
                               )}
                             </div>
 
@@ -1963,22 +2172,22 @@ export default function Home() {
                               <div className="flex items-center justify-between gap-2">
                                 <div className="flex min-w-0 items-center gap-1.5">
                                   <p
-                                    className={`truncate text-sm ${
+                                    className={`jp-title-nowrap truncate text-sm ${
                                       hasUnread
-                                        ? "font-bold text-white"
-                                        : "font-medium text-white"
+                                        ? "font-extrabold text-white"
+                                        : "font-semibold text-white"
                                     }`}
                                   >
                                     {friend.username || "好友"}
                                   </p>
-                                  <UserCheck className="h-3.5 w-3.5 shrink-0 text-[#38bdf8]" />
+                                  <UserCheck className="h-3.5 w-3.5 shrink-0 text-[#f472b6]" />
                                 </div>
                                 {lastMsg?.created_at && (
                                   <span
-                                    className={`shrink-0 text-[11px] ${
+                                    className={`jp-title-nowrap shrink-0 text-[11px] ${
                                       hasUnread
-                                        ? "font-semibold text-[#c084fc]"
-                                        : "text-[#71717a]"
+                                        ? "font-bold text-[#f9a8d4]"
+                                        : "text-[#8f87a1]"
                                     }`}
                                   >
                                     {formatShortTime(lastMsg.created_at)}
@@ -1991,14 +2200,14 @@ export default function Home() {
                                   className={`truncate text-xs ${
                                     hasUnread
                                       ? "font-semibold text-white"
-                                      : "text-[#8e8e93]"
+                                      : "text-[#a49cb5]"
                                   }`}
                                 >
                                   {lastPreviewText}
                                 </p>
 
                                 {hasUnread && (
-                                  <span className="flex h-2.5 w-2.5 shrink-0 rounded-full bg-gradient-to-r from-[#8b5cf6] to-[#38bdf8] shadow-[0_0_8px_rgba(139,92,246,0.8)]" />
+                                  <span className="flex h-2.5 w-2.5 shrink-0 rounded-full bg-gradient-to-r from-[#ec4899] to-[#8b5cf6] shadow-[0_0_10px_rgba(236,72,153,0.9)]" />
                                 )}
                               </div>
                             </div>
@@ -2014,7 +2223,7 @@ export default function Home() {
         </aside>
 
         <section
-          className={`h-full min-w-0 flex-1 overflow-hidden bg-black ${
+          className={`h-full min-w-0 flex-1 overflow-hidden bg-[#07060a] ${
             selectedUser
               ? "flex flex-col"
               : "hidden md:flex md:items-center md:justify-center"
@@ -2033,16 +2242,16 @@ export default function Home() {
               onMessageSent={handleChatMessageSent}
             />
           ) : (
-            <div className="text-center">
-              <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-full border border-white/10 bg-[#141417] text-white shadow-[0_12px_32px_rgba(0,0,0,0.7)]">
-                <MessageCircle className="h-8 w-8 text-[#a855f7]" />
+            <div className="jp-glass-card rounded-3xl px-8 py-10 text-center">
+              <div className="jp-glass-pill mx-auto mb-3.5 flex h-16 w-16 items-center justify-center rounded-full text-white">
+                <MessageCircle className="h-8 w-8 text-[#f472b6]" />
               </div>
-              <p className="text-base font-semibold text-white">
+              <p className="jp-title-nowrap text-base font-bold text-white">
                 {t.yourMessagesTitle}
               </p>
-              <p className="mt-1 text-xs text-[#71717a]">{t.yourMessagesDesc}</p>
+              <p className="mt-1 text-xs text-[#9d95ae]">{t.yourMessagesDesc}</p>
               {totalUnreadMessages > 0 && (
-                <p className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#18181c] px-3.5 py-1 text-xs font-medium text-[#c084fc]">
+                <p className="jp-glass-pill mt-4 inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-semibold text-[#f9a8d4]">
                   <BellRing className="h-3.5 w-3.5" />
                   目前有 {totalUnreadMessages} 則未讀新訊息
                 </p>
@@ -2054,40 +2263,40 @@ export default function Home() {
 
       {showSettingsModal && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 backdrop-blur-xl sm:items-center sm:p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xl sm:items-center sm:p-4"
           onClick={() => setShowSettingsModal(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-t-3xl border border-white/10 bg-[#1a1a1e]/95 p-5 shadow-2xl sm:rounded-3xl"
+            className="jp-glass-card w-full max-w-md rounded-t-3xl p-5 sm:rounded-3xl"
           >
             <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-white/20 sm:hidden" />
 
             <div className="mb-4 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-white/[0.06] text-white">
+                <div className="jp-glass-pill flex h-9 w-9 items-center justify-center rounded-xl text-[#f472b6]">
                   <Settings className="h-5 w-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-white">
+                  <h3 className="jp-title-nowrap text-base font-bold text-white">
                     {t.settingsTitle}
                   </h3>
-                  <p className="text-xs text-[#a1a1aa]">{t.settingsSubtitle}</p>
+                  <p className="text-xs text-[#b4adc2]">{t.settingsSubtitle}</p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setShowSettingsModal(false)}
-                className="rounded-full p-1.5 text-[#a1a1aa] hover:bg-white/[0.08] hover:text-white"
+                className="jp-spring rounded-full p-1.5 text-[#b4adc2] hover:bg-white/10 hover:text-white"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div className="max-h-[72dvh] space-y-4 overflow-y-auto pr-0.5">
-              <div className="rounded-2xl border border-white/[0.06] bg-[#121215] p-3.5">
+            <div className="max-h-[72dvh] space-y-3.5 overflow-y-auto pr-0.5">
+              <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-3.5">
                 <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold text-white">
-                  <Globe className="h-4 w-4 text-[#38bdf8]" />
+                  <Globe className="h-4 w-4 text-[#f472b6]" />
                   <span>{t.languageLabel}</span>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
@@ -2098,10 +2307,10 @@ export default function Home() {
                         key={opt.code}
                         type="button"
                         onClick={() => updateSettings({ language: opt.code })}
-                        className={`flex items-center justify-between rounded-xl px-3 py-2 text-xs font-medium transition ${
+                        className={`jp-spring flex items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold ${
                           active
-                            ? "bg-gradient-to-r from-[#7c3aed] to-[#3b82f6] text-white shadow"
-                            : "bg-white/[0.05] text-[#a1a1aa] hover:text-white"
+                            ? "jp-glass-pill-active text-white"
+                            : "bg-white/[0.05] text-[#b4adc2] hover:text-white"
                         }`}
                       >
                         <span>{opt.label}</span>
@@ -2112,15 +2321,15 @@ export default function Home() {
                 </div>
               </div>
 
-              <div className="divide-y divide-white/[0.06] rounded-2xl border border-white/[0.06] bg-[#121215]">
+              <div className="divide-y divide-white/[0.07] rounded-2xl border border-white/[0.08] bg-white/[0.03]">
                 <div className="flex items-center justify-between p-3.5">
                   <div className="flex items-center gap-3">
-                    <Smartphone className="h-4 w-4 shrink-0 text-[#38bdf8]" />
+                    <Smartphone className="h-4 w-4 shrink-0 text-[#f472b6]" />
                     <div>
                       <p className="text-xs font-semibold text-white">
                         手機系統通知（支援背景推播）
                       </p>
-                      <p className="text-[11px] text-[#71717a]">
+                      <p className="text-[11px] text-[#8f87a1]">
                         {mobileNotifStatus.permission === "granted"
                           ? "已授權，即使關閉軟體仍可推播至手機通知列"
                           : mobileNotifStatus.permission === "denied"
@@ -2139,9 +2348,9 @@ export default function Home() {
                         notificationsEnabled: !settings.notificationsEnabled,
                       })
                     }
-                    className={`relative h-6 w-11 shrink-0 rounded-full transition ${
+                    className={`jp-spring relative h-6 w-11 shrink-0 rounded-full transition ${
                       settings.notificationsEnabled
-                        ? "bg-gradient-to-r from-[#7c3aed] to-[#3b82f6]"
+                        ? "bg-gradient-to-r from-[#db2777] to-[#9333ea]"
                         : "bg-white/15"
                     }`}
                   >
@@ -2155,12 +2364,12 @@ export default function Home() {
 
                 <div className="flex items-center justify-between p-3.5">
                   <div className="flex items-center gap-3">
-                    <Volume2 className="h-4 w-4 shrink-0 text-[#38bdf8]" />
+                    <Volume2 className="h-4 w-4 shrink-0 text-[#f472b6]" />
                     <div>
                       <p className="text-xs font-semibold text-white">
                         {t.soundLabel}
                       </p>
-                      <p className="text-[11px] text-[#71717a]">{t.soundDesc}</p>
+                      <p className="text-[11px] text-[#8f87a1]">{t.soundDesc}</p>
                     </div>
                   </div>
                   <button
@@ -2168,9 +2377,9 @@ export default function Home() {
                     onClick={() =>
                       updateSettings({ soundEnabled: !settings.soundEnabled })
                     }
-                    className={`relative h-6 w-11 shrink-0 rounded-full transition ${
+                    className={`jp-spring relative h-6 w-11 shrink-0 rounded-full transition ${
                       settings.soundEnabled
-                        ? "bg-gradient-to-r from-[#7c3aed] to-[#3b82f6]"
+                        ? "bg-gradient-to-r from-[#db2777] to-[#9333ea]"
                         : "bg-white/15"
                     }`}
                   >
@@ -2184,12 +2393,12 @@ export default function Home() {
 
                 <div className="flex items-center justify-between p-3.5">
                   <div className="flex items-center gap-3">
-                    <Send className="h-4 w-4 shrink-0 text-[#38bdf8]" />
+                    <Send className="h-4 w-4 shrink-0 text-[#f472b6]" />
                     <div>
                       <p className="text-xs font-semibold text-white">
                         發送訊息提示音
                       </p>
-                      <p className="text-[11px] text-[#71717a]">
+                      <p className="text-[11px] text-[#8f87a1]">
                         成功送出訊息或媒體時播放輕快提示音
                       </p>
                     </div>
@@ -2201,9 +2410,9 @@ export default function Home() {
                         sendSoundEnabled: !settings.sendSoundEnabled,
                       })
                     }
-                    className={`relative h-6 w-11 shrink-0 rounded-full transition ${
+                    className={`jp-spring relative h-6 w-11 shrink-0 rounded-full transition ${
                       settings.sendSoundEnabled
-                        ? "bg-gradient-to-r from-[#7c3aed] to-[#3b82f6]"
+                        ? "bg-gradient-to-r from-[#db2777] to-[#9333ea]"
                         : "bg-white/15"
                     }`}
                   >
@@ -2217,12 +2426,12 @@ export default function Home() {
 
                 <div className="flex items-center justify-between p-3.5">
                   <div className="flex items-center gap-3">
-                    <CheckCheck className="h-4 w-4 shrink-0 text-[#38bdf8]" />
+                    <CheckCheck className="h-4 w-4 shrink-0 text-[#f472b6]" />
                     <div>
                       <p className="text-xs font-semibold text-white">
                         {t.readReceiptsLabel}
                       </p>
-                      <p className="text-[11px] text-[#71717a]">
+                      <p className="text-[11px] text-[#8f87a1]">
                         {t.readReceiptsDesc}
                       </p>
                     </div>
@@ -2234,9 +2443,9 @@ export default function Home() {
                         readReceiptsEnabled: !settings.readReceiptsEnabled,
                       })
                     }
-                    className={`relative h-6 w-11 shrink-0 rounded-full transition ${
+                    className={`jp-spring relative h-6 w-11 shrink-0 rounded-full transition ${
                       settings.readReceiptsEnabled
-                        ? "bg-gradient-to-r from-[#7c3aed] to-[#3b82f6]"
+                        ? "bg-gradient-to-r from-[#db2777] to-[#9333ea]"
                         : "bg-white/15"
                     }`}
                   >
@@ -2252,7 +2461,7 @@ export default function Home() {
                   <button
                     type="button"
                     onClick={handleSendTestNotification}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.05] py-2.5 text-xs font-semibold text-[#38bdf8] transition hover:bg-white/[0.1]"
+                    className="jp-spring jp-glass-pill flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-semibold text-[#f9a8d4]"
                   >
                     <BellRing className="h-3.5 w-3.5" />
                     <span>發送測試手機系統通知</span>
@@ -2260,9 +2469,9 @@ export default function Home() {
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-white/[0.06] bg-[#121215] p-3.5">
+              <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-3.5">
                 <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold text-white">
-                  <Type className="h-4 w-4 text-[#38bdf8]" />
+                  <Type className="h-4 w-4 text-[#f472b6]" />
                   <span>{t.fontSizeLabel}</span>
                 </div>
                 <div className="grid grid-cols-3 gap-2">
@@ -2279,10 +2488,10 @@ export default function Home() {
                         key={item.id}
                         type="button"
                         onClick={() => updateSettings({ fontSize: item.id })}
-                        className={`rounded-xl py-2 text-xs font-medium transition ${
+                        className={`jp-spring rounded-xl py-2 text-xs font-semibold ${
                           active
-                            ? "bg-gradient-to-r from-[#7c3aed] to-[#3b82f6] text-white shadow"
-                            : "bg-white/[0.05] text-[#a1a1aa] hover:text-white"
+                            ? "jp-glass-pill-active text-white"
+                            : "bg-white/[0.05] text-[#b4adc2] hover:text-white"
                         }`}
                       >
                         {item.label}
@@ -2298,7 +2507,7 @@ export default function Home() {
                   setShowSettingsModal(false);
                   setShowAccountSwitcher(true);
                 }}
-                className="flex w-full items-center justify-center gap-2 rounded-2xl border border-white/[0.08] bg-[#121215] py-3 text-xs font-semibold text-white transition hover:bg-white/[0.08]"
+                className="jp-spring jp-glass-pill flex w-full items-center justify-center gap-2 rounded-2xl py-3 text-xs font-semibold text-white"
               >
                 <Users className="h-4 w-4" />
                 <span>{t.switchAccountBtn}</span>
@@ -2310,32 +2519,34 @@ export default function Home() {
 
       {showAccountSwitcher && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 backdrop-blur-xl sm:items-center sm:p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xl sm:items-center sm:p-4"
           onClick={() => setShowAccountSwitcher(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-t-3xl border border-white/10 bg-[#1a1a1e]/95 p-5 shadow-2xl sm:rounded-3xl"
+            className="jp-glass-card w-full max-w-md rounded-t-3xl p-5 sm:rounded-3xl"
           >
             <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-white/20 sm:hidden" />
 
             <div className="mb-4 flex items-center justify-between">
               <div>
-                <h3 className="text-base font-bold text-white">切換帳戶</h3>
-                <p className="text-xs text-[#a1a1aa]">
+                <h3 className="jp-title-nowrap text-base font-bold text-white">
+                  切換帳戶
+                </h3>
+                <p className="text-xs text-[#b4adc2]">
                   點選已登入的帳戶即可立即切換身分
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowAccountSwitcher(false)}
-                className="rounded-full p-1.5 text-[#a1a1aa] hover:bg-white/[0.08] hover:text-white"
+                className="jp-spring rounded-full p-1.5 text-[#b4adc2] hover:bg-white/10 hover:text-white"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div className="max-h-72 space-y-1.5 overflow-y-auto">
+            <div className="max-h-72 space-y-2 overflow-y-auto">
               {displayAccounts.map((acc) => {
                 const isActive = acc.id === currentUser.id;
                 const isSwitching = switchingAccountId === acc.id;
@@ -2346,10 +2557,10 @@ export default function Home() {
                     type="button"
                     onClick={() => handleSwitchAccount(acc)}
                     disabled={Boolean(switchingAccountId)}
-                    className={`flex w-full items-center justify-between rounded-2xl px-3.5 py-3 text-left transition ${
+                    className={`jp-spring flex w-full items-center justify-between rounded-2xl px-3.5 py-3 text-left ${
                       isActive
-                        ? "border border-white/10 bg-white/[0.09]"
-                        : "border border-white/[0.05] bg-[#121215] hover:bg-white/[0.06]"
+                        ? "border border-pink-400/35 bg-white/[0.09]"
+                        : "border border-white/[0.07] bg-white/[0.03] hover:bg-white/[0.06]"
                     }`}
                   >
                     <div className="flex min-w-0 items-center gap-3">
@@ -2360,11 +2571,11 @@ export default function Home() {
                         ring={isActive}
                       />
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-white">
+                        <p className="jp-title-nowrap truncate text-sm font-bold text-white">
                           {acc.username || "帳戶"}
                         </p>
                         {acc.email && (
-                          <p className="truncate text-xs text-[#71717a]">
+                          <p className="truncate text-xs text-[#8f87a1]">
                             {acc.email}
                           </p>
                         )}
@@ -2372,13 +2583,13 @@ export default function Home() {
                     </div>
 
                     {isSwitching ? (
-                      <Loader2 className="h-5 w-5 shrink-0 animate-spin text-[#38bdf8]" />
+                      <Loader2 className="h-5 w-5 shrink-0 animate-spin text-[#f472b6]" />
                     ) : isActive ? (
-                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-[#7c3aed] to-[#3b82f6] text-white shadow">
+                      <span className="jp-glass-pill-active flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-white">
                         <Check className="h-3.5 w-3.5" />
                       </span>
                     ) : (
-                      <span className="h-5 w-5 shrink-0 rounded-full border border-white/20" />
+                      <span className="h-5 w-5 shrink-0 rounded-full border border-white/25" />
                     )}
                   </button>
                 );
@@ -2387,14 +2598,16 @@ export default function Home() {
               <button
                 type="button"
                 onClick={handleStartAddAccount}
-                className="flex w-full items-center gap-3 rounded-2xl border border-white/[0.05] bg-[#121215] px-3.5 py-3 text-left transition hover:bg-white/[0.06]"
+                className="jp-spring flex w-full items-center gap-3 rounded-2xl border border-white/[0.07] bg-white/[0.03] px-3.5 py-3 text-left hover:bg-white/[0.06]"
               >
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.06] text-white">
+                <div className="jp-glass-pill flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white">
                   <Plus className="h-5 w-5" />
                 </div>
                 <div>
-                  <p className="text-sm font-semibold text-white">新增帳戶</p>
-                  <p className="text-xs text-[#71717a]">
+                  <p className="jp-title-nowrap text-sm font-bold text-white">
+                    新增帳戶
+                  </p>
+                  <p className="text-xs text-[#8f87a1]">
                     登入現有帳戶或註冊新的個人檔案
                   </p>
                 </div>
@@ -2408,15 +2621,15 @@ export default function Home() {
                   setShowAccountSwitcher(false);
                   avatarInputRef.current?.click();
                 }}
-                className="flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.06] bg-[#121215] py-2.5 text-xs font-medium text-white transition hover:bg-white/[0.08]"
+                className="jp-spring jp-glass-pill flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-semibold text-white"
               >
-                <Camera className="h-3.5 w-3.5 text-[#38bdf8]" />
+                <Camera className="h-3.5 w-3.5 text-[#f472b6]" />
                 更換目前頭像
               </button>
               <button
                 type="button"
                 onClick={handleLogout}
-                className="flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.06] bg-[#121215] py-2.5 text-xs font-medium text-[#ff4d4f] transition hover:bg-white/[0.08]"
+                className="jp-spring jp-glass-pill flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-semibold text-[#fb7185]"
               >
                 <LogOut className="h-3.5 w-3.5" />
                 登出此帳戶
