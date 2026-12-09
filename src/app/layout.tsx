@@ -1,5 +1,20 @@
 import type { Metadata, Viewport } from "next";
+import { Noto_Sans_TC, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
+
+const plusJakartaSans = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700", "800"],
+  variable: "--font-jakarta",
+  display: "swap",
+});
+
+const notoSansTC = Noto_Sans_TC({
+  weight: ["400", "500", "700"],
+  preload: false,
+  variable: "--font-noto-tc",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   title: "Mini Message",
@@ -35,8 +50,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="zh-TW" className="dark select-none">
-      <body className="select-none bg-black text-white antialiased selection:bg-[#8b2cf5] selection:text-white">
+    <html
+      lang="zh-TW"
+      className={`${plusJakartaSans.variable} ${notoSansTC.variable} dark select-none`}
+    >
+      <body className="jp-font-sans select-none bg-[#07060a] text-white antialiased selection:bg-[#d946ef] selection:text-white">
         {children}
       </body>
     </html>
