@@ -36,13 +36,12 @@ jobs:
         run: |
           pip install --quiet pillow
           python3 - << 'EOF'
-          import base64, glob, os, re, shutil, subprocess
+          import glob, os, re, shutil, subprocess
           from PIL import Image
 
           target = os.environ.get("APP_ICON_PATH", "public/icon.svg").strip()
           icon_src = target if os.path.exists(target) else None
 
-          # 不分大小寫搜尋 public/ 與 src/app/ 下的 icon.svg
           if not icon_src:
               for folder in ["public", "src/app", "app"]:
                   for f in glob.glob(os.path.join(folder, "*")):
@@ -53,7 +52,7 @@ jobs:
                       break
 
           if not icon_src:
-              print("ERROR: 找不到 icon.svg，目前 public/ 內的檔案有：", os.listdir("public") if os.path.exists("public") else [])
+              print("ERROR: 找不到 icon.svg")
               exit(1)
 
           print(f"Found icon file: {icon_src}")
@@ -61,31 +60,53 @@ jobs:
           base_png = "/tmp/icon_512.png"
           raw_img = None
 
-          # 1. 檢查是否為點陣圖改副檔名為 .svg
           try:
               raw_img = Image.open(icon_src).convert("RGBA")
               print("Loaded raster image directly.")
           except Exception:
               pass
 
-          # 2. 使用系統內建 Google Chrome 無頭模式高精準渲染 SVG
           if raw_img is None:
               svg_text = raw_bytes.decode("utf-8", errors="replace").lstrip("\ufeff").strip()
+              svg_text = re.sub(r"<\?xml[^>]*\?>", "", svg_text).strip()
               if "<svg" in svg_text and "xmlns=" not in svg_text.split(">")[0]:
                   svg_text = re.sub(r"<svg\b", '<svg xmlns="http://www.w3.org/2000/svg"', svg_text, count=1)
 
-              b64_svg = base64.b64encode(svg_text.encode("utf-8")).decode("ascii")
+              open_tag_match = re.search(r"<svg\b[^>]*>", svg_text, flags=re.IGNORECASE | re.DOTALL)
+              if open_tag_match:
+                  open_tag = open_tag_match.group(0)
+                  if "viewbox=" not in open_tag.lower():
+                      w_m = re.search(r'\bwidth=["\']([0-9.]+)', open_tag, flags=re.IGNORECASE)
+                      h_m = re.search(r'\bheight=["\']([0-9.]+)', open_tag, flags=re.IGNORECASE)
+                      if w_m and h_m:
+                          new_open_tag = open_tag[:-1] + f' viewBox="0 0 {w_m.group(1)} {h_m.group(1)}">'
+                          svg_text = svg_text.replace(open_tag, new_open_tag, 1)
+
               html_path = "/tmp/render_icon.html"
               html_content = f"""<!DOCTYPE html>
               <html>
               <head>
+              <meta charset="utf-8" />
               <style>
                 * {{ margin: 0; padding: 0; box-sizing: border-box; }}
-                html, body {{ width: 512px; height: 512px; overflow: hidden; background: transparent; }}
-                img {{ width: 512px; height: 512px; display: block; object-fit: contain; }}
+                html, body {{
+                  width: 512px;
+                  height: 512px;
+                  overflow: hidden;
+                  background: transparent;
+                  color: #ffffff;
+                  display: flex;
+                  align-items: center;
+                  justify-content: center;
+                }}
+                svg {{
+                  width: 512px !important;
+                  height: 512px !important;
+                  display: block !important;
+                }}
               </style>
               </head>
-              <body><img src="data:image/svg+xml;base64,{b64_svg}" /></body>
+              <body>{svg_text}</body>
               </html>"""
               open(html_path, "w", encoding="utf-8").write(html_content)
 
@@ -112,39 +133,68 @@ jobs:
 
               raw_img = Image.open(base_png).convert("RGBA")
 
-          # 確認渲染結果非全透明空白圖
           if raw_img.getbbox() is None:
-              print("ERROR: icon.svg 渲染結果為全透明空白圖，檔案前 500 字元如下：")
-              print(raw_bytes[:500].decode("utf-8", errors="replace"))
+              print("ERROR: 渲染結果為全透明，請貼上 icon.svg 內容檢查")
               exit(1)
 
-          canvas = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
-          raw_img.thumbnail((512, 512), Image.LANCZOS)
-          offset = ((512 - raw_img.width) // 2, (512 - raw_img.height) // 2)
-          canvas.paste(raw_img, offset, raw_img)
+          fg_canvas = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+          fg_scaled = raw_img.copy()
+          fg_scaled.thumbnail((360, 360), Image.LANCZOS)
+          fg_offset = ((512 - fg_scaled.width) // 2, (512 - fg_scaled.height) // 2)
+          fg_canvas.paste(fg_scaled, fg_offset, fg_scaled)
+
+          bg_color = (11, 10, 16, 255)
+          full_canvas = Image.new("RGBA", (512, 512), bg_color)
+          full_scaled = raw_img.copy()
+          corners = [
+              raw_img.getpixel((4, 4))[3],
+              raw_img.getpixel((raw_img.width - 5, 4))[3],
+              raw_img.getpixel((4, raw_img.height - 5))[3],
+              raw_img.getpixel((raw_img.width - 5, raw_img.height - 5))[3],
+          ]
+          has_opaque_bg = all(a > 200 for a in corners)
+          target_box = (512, 512) if has_opaque_bg else (384, 384)
+          full_scaled.thumbnail(target_box, Image.LANCZOS)
+          full_offset = ((512 - full_scaled.width) // 2, (512 - full_scaled.height) // 2)
+          full_canvas.paste(full_scaled, full_offset, full_scaled)
 
           res_dir = "android/app/src/main/res"
-          for folder_name in ["mipmap-anydpi-v26", "mipmap-anydpi"]:
-              anydpi = os.path.join(res_dir, folder_name)
-              if os.path.exists(anydpi):
-                  shutil.rmtree(anydpi)
-
           densities = {
-              "mipmap-mdpi": 48,
-              "mipmap-hdpi": 72,
-              "mipmap-xhdpi": 96,
-              "mipmap-xxhdpi": 144,
-              "mipmap-xxxhdpi": 192,
+              "mipmap-mdpi": (48, 108),
+              "mipmap-hdpi": (72, 162),
+              "mipmap-xhdpi": (96, 216),
+              "mipmap-xxhdpi": (144, 324),
+              "mipmap-xxxhdpi": (192, 432),
           }
 
-          for folder, size in densities.items():
+          for folder, (legacy_size, adaptive_size) in densities.items():
               out_dir = os.path.join(res_dir, folder)
               os.makedirs(out_dir, exist_ok=True)
-              resized = canvas.resize((size, size), Image.LANCZOS)
-              for name in ["ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"]:
-                  resized.save(os.path.join(out_dir, name), "PNG")
+              legacy_img = full_canvas.resize((legacy_size, legacy_size), Image.LANCZOS)
+              legacy_img.save(os.path.join(out_dir, "ic_launcher.png"), "PNG")
+              legacy_img.save(os.path.join(out_dir, "ic_launcher_round.png"), "PNG")
 
-          print(f"Successfully generated Android icons from {icon_src}")
+              fg_out = (full_canvas if has_opaque_bg else fg_canvas).resize((adaptive_size, adaptive_size), Image.LANCZOS)
+              fg_out.save(os.path.join(out_dir, "ic_launcher_foreground.png"), "PNG")
+
+          values_dir = os.path.join(res_dir, "values")
+          os.makedirs(values_dir, exist_ok=True)
+          with open(os.path.join(values_dir, "ic_launcher_background.xml"), "w", encoding="utf-8") as f:
+              f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#0B0A10</color>\n</resources>\n')
+
+          anydpi_dir = os.path.join(res_dir, "mipmap-anydpi-v26")
+          os.makedirs(anydpi_dir, exist_ok=True)
+          adaptive_xml = '''<?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_background"/>
+              <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+          </adaptive-icon>
+          '''
+          for xml_name in ["ic_launcher.xml", "ic_launcher_round.xml"]:
+              with open(os.path.join(anydpi_dir, xml_name), "w", encoding="utf-8") as f:
+                  f.write(adaptive_xml)
+
+          print(f"Successfully generated adaptive & legacy Android icons from {icon_src} (has_opaque_bg={has_opaque_bg})")
           EOF
 
       - name: Preserve original system back-button navigation
