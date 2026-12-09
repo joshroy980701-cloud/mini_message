@@ -1,5 +1,5 @@
-self.addEventListener("install", () => {
-  self.skipWaiting();
+self.addEventListener("install", (event) => {
+  event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener("activate", (event) => {
@@ -8,21 +8,32 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("push", (event) => {
   let data = {};
-  try {
-    data = event.data ? event.data.json() : {};
-  } catch {
-    data = { body: event.data ? event.data.text() : "你有一則新訊息" };
+  if (event.data) {
+    try {
+      data = event.data.json();
+    } catch {
+      data = { body: event.data.text() };
+    }
   }
 
   const title = data.title || "Mini Message";
+  const body = data.body || "你有一則新訊息";
+  const senderId = data.senderId || "";
+  const tag =
+    (typeof data.tag === "string" && data.tag.trim()) ||
+    (senderId ? `chat-${senderId}` : "mini-message");
+
   const options = {
-    body: data.body || "你有一則新訊息",
-    icon: "/icon-192?v=3",
-    badge: "/icon-192?v=3",
-    tag: data.tag || "mini-message",
+    body,
+    icon: data.icon || "/icon-192.png",
+    badge: "/icon-192.png",
+    tag,
     renotify: true,
+    vibrate: [200, 100, 200],
+    silent: false,
     data: {
-      senderId: data.senderId || "",
+      senderId,
+      url: senderId ? `/?chat=${encodeURIComponent(senderId)}` : "/",
     },
   };
 
@@ -31,8 +42,10 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const senderId = event.notification.data?.senderId || "";
-  const targetUrl = senderId ? `/?chat=${encodeURIComponent(senderId)}` : "/";
+
+  const notifData = event.notification.data || {};
+  const senderId = notifData.senderId || "";
+  const targetUrl = notifData.url || "/";
 
   event.waitUntil(
     self.clients
@@ -42,7 +55,10 @@ self.addEventListener("notificationclick", (event) => {
           if ("focus" in client) {
             client.focus();
             if (senderId) {
-              client.postMessage({ type: "OPEN_CHAT", senderId });
+              client.postMessage({
+                type: "OPEN_CHAT",
+                senderId,
+              });
             }
             return;
           }
