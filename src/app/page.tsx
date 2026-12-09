@@ -21,6 +21,7 @@ import {
   Search,
   Send,
   Settings,
+  Smartphone,
   Type,
   UserCheck,
   UserPlus,
@@ -46,6 +47,13 @@ import {
   playSendChime,
   saveAppSettings,
 } from "@/lib/settings";
+import {
+  MobileNotificationStatus,
+  getMobileNotificationStatus,
+  registerNotificationSW,
+  requestMobileNotificationPermission,
+  sendMobileSystemNotification,
+} from "@/lib/notifications";
 import { UI_TEXT } from "@/lib/i18n";
 import { Friendship, Message, Profile } from "@/types/chat";
 import ChatWindow from "@/components/ChatWindow";
@@ -127,8 +135,14 @@ export default function Home() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [notifPermission, setNotifPermission] =
-    useState<NotificationPermission>("default");
+
+  const [mobileNotifStatus, setMobileNotifStatus] =
+    useState<MobileNotificationStatus>({
+      supported: false,
+      permission: "unsupported",
+      isIOS: false,
+      isStandalone: false,
+    });
 
   const [friends, setFriends] = useState<Profile[]>([]);
   const [friendships, setFriendships] = useState<Friendship[]>([]);
@@ -151,7 +165,6 @@ export default function Home() {
     useState<InAppNotificationBanner | null>(null);
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // 使用 Ref 供 Realtime 訂閱回呼讀取最新狀態，避免重複訂閱
   const selectedUserIdRef = useRef<string | null>(null);
   const friendsRef = useRef<Profile[]>([]);
   const incomingProfilesRef = useRef<Record<string, Profile>>({});
@@ -207,14 +220,45 @@ export default function Home() {
     }, 4500);
   }, []);
 
+  const handleOpenChatWithFriend = useCallback((friendId: string) => {
+    setSelectedUserId(friendId);
+    setUnreadByFriend((prev) => {
+      if (!prev[friendId]) return prev;
+      const copy = { ...prev };
+      delete copy[friendId];
+      return copy;
+    });
+  }, []);
+
+  // 初始化 Service Worker、手機通知權限偵測、以及點擊通知跳轉監聽
   useEffect(() => {
     setSavedAccounts(getSavedAccounts());
     const loadedSettings = getAppSettings();
     setSettings(loadedSettings);
     settingsRef.current = loadedSettings;
 
-    if (typeof window !== "undefined" && "Notification" in window) {
-      setNotifPermission(Notification.permission);
+    registerNotificationSW();
+    setMobileNotifStatus(getMobileNotificationStatus());
+
+    // 檢查是否透過點擊手機通知冷啟動（/?chat=xxx）
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const chatParam = params.get("chat");
+      if (chatParam) {
+        setSelectedUserId(chatParam);
+        window.history.replaceState({}, "", "/");
+      }
+    }
+
+    // 監聽 Service Worker 傳來的點擊通知跳轉訊息
+    const handleSWMessage = (event: MessageEvent) => {
+      if (event.data?.type === "OPEN_CHAT" && event.data?.senderId) {
+        handleOpenChatWithFriend(event.data.senderId);
+      }
+    };
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.addEventListener("message", handleSWMessage);
     }
 
     const handler = (e: Event) => {
@@ -224,14 +268,25 @@ export default function Home() {
     const fsHandler = () => {
       setIsFullscreen(Boolean(document.fullscreenElement));
     };
+    const visibilityRefresh = () => {
+      if (document.visibilityState === "visible") {
+        setMobileNotifStatus(getMobileNotificationStatus());
+      }
+    };
 
     window.addEventListener("beforeinstallprompt", handler);
     document.addEventListener("fullscreenchange", fsHandler);
+    document.addEventListener("visibilitychange", visibilityRefresh);
+
     return () => {
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.removeEventListener("message", handleSWMessage);
+      }
       window.removeEventListener("beforeinstallprompt", handler);
       document.removeEventListener("fullscreenchange", fsHandler);
+      document.removeEventListener("visibilitychange", visibilityRefresh);
     };
-  }, []);
+  }, [handleOpenChatWithFriend]);
 
   const toggleFullscreen = async () => {
     if (typeof document === "undefined") return;
@@ -246,13 +301,22 @@ export default function Home() {
     }
   };
 
-  const requestSystemNotificationPermission = async () => {
-    if (typeof window === "undefined" || !("Notification" in window)) return;
-    try {
-      const result = await Notification.requestPermission();
-      setNotifPermission(result);
-    } catch {
-      // 忽略不支援的環境
+  const handleEnableMobileNotifications = async () => {
+    const result = await requestMobileNotificationPermission();
+    const updatedStatus = getMobileNotificationStatus();
+    setMobileNotifStatus(updatedStatus);
+
+    if (result === "granted") {
+      const next = { ...settings, notificationsEnabled: true };
+      setSettings(next);
+      settingsRef.current = next;
+      saveAppSettings(next);
+
+      await sendMobileSystemNotification({
+        title: "Mini Message",
+        body: "手機系統通知已開啟！收到新訊息時將即時通知你。",
+        tag: "mini-message-enabled",
+      });
     }
   };
 
@@ -262,13 +326,16 @@ export default function Home() {
     settingsRef.current = next;
     saveAppSettings(next);
 
-    if (
-      patch.notificationsEnabled &&
-      typeof window !== "undefined" &&
-      "Notification" in window &&
-      Notification.permission === "default"
-    ) {
-      await requestSystemNotificationPermission();
+    if (patch.notificationsEnabled) {
+      const result = await requestMobileNotificationPermission();
+      setMobileNotifStatus(getMobileNotificationStatus());
+      if (result === "granted") {
+        await sendMobileSystemNotification({
+          title: "Mini Message",
+          body: "手機系統通知已開啟",
+          tag: "mini-message-toggle",
+        });
+      }
     }
 
     if (patch.soundEnabled) {
@@ -281,36 +348,36 @@ export default function Home() {
   };
 
   const handleSendTestNotification = async () => {
-    if (
-      typeof window !== "undefined" &&
-      "Notification" in window &&
-      Notification.permission === "default"
-    ) {
-      await requestSystemNotificationPermission();
+    let currentPerm = mobileNotifStatus.permission;
+    if (currentPerm === "default") {
+      currentPerm = await requestMobileNotificationPermission();
+      setMobileNotifStatus(getMobileNotificationStatus());
     }
 
     if (settings.soundEnabled) {
       playMessageChime();
     }
 
-    triggerInAppBanner({
-      id: `test-${Date.now()}`,
-      type: "message",
-      senderId: currentUser?.id || "",
-      senderName: "Mini Message 通知測試",
-      senderAvatar: currentUser?.avatar_url || null,
-      preview: "這是一則新訊息通知預覽，點擊即可快速回覆！",
-      createdAt: new Date().toISOString(),
+    const sentSystem = await sendMobileSystemNotification({
+      title: "Mini Message",
+      body: "手機系統通知測試成功！點擊通知可直接回到聊天室。",
+      tag: `test-${Date.now()}`,
+      senderId: selectedUserId || undefined,
+      icon: currentUser?.avatar_url || undefined,
     });
 
-    if (
-      settings.notificationsEnabled &&
-      typeof window !== "undefined" &&
-      "Notification" in window &&
-      Notification.permission === "granted"
-    ) {
-      new Notification("Mini Message", {
-        body: "系統通知功能正常運作中！",
+    if (!sentSystem) {
+      triggerInAppBanner({
+        id: `test-${Date.now()}`,
+        type: "message",
+        senderId: currentUser?.id || "",
+        senderName: "Mini Message",
+        senderAvatar: currentUser?.avatar_url || null,
+        preview:
+          mobileNotifStatus.isIOS && !mobileNotifStatus.isStandalone
+            ? "iPhone 請先按 Safari 分享鍵 →「加入主畫面」即可使用系統通知"
+            : "請先允許瀏覽器的系統通知權限",
+        createdAt: new Date().toISOString(),
       });
     }
   };
@@ -376,7 +443,6 @@ export default function Home() {
       setIncomingProfiles(profileMap);
     }
 
-    // 計算每位好友的未讀訊息數與最新一則訊息預覽
     const unreadMap: Record<string, number> = {};
     const latestMap: Record<string, Message> = {};
     const msgList = (recentMsgs as Message[]) || [];
@@ -402,16 +468,6 @@ export default function Home() {
 
     setUnreadByFriend(unreadMap);
     setLastMessageByFriend(latestMap);
-  }, []);
-
-  const handleOpenChatWithFriend = useCallback((friendId: string) => {
-    setSelectedUserId(friendId);
-    setUnreadByFriend((prev) => {
-      if (!prev[friendId]) return prev;
-      const copy = { ...prev };
-      delete copy[friendId];
-      return copy;
-    });
   }, []);
 
   const handleChatMessagesRead = useCallback((friendId: string) => {
@@ -533,7 +589,7 @@ export default function Home() {
     return () => subscription.unsubscribe();
   }, [loadUserAndFriends]);
 
-  // 全域 Realtime 監聽：新訊息未讀計數、站內通知橫幅、系統推播與好友申請通知
+  // 全域 Realtime 監聽：手機系統通知、未讀計數與好友申請通知
   useEffect(() => {
     if (!currentUser) return;
 
@@ -574,7 +630,17 @@ export default function Home() {
               playMessageChime();
             }
 
-            if (currentSettings.inAppBannerEnabled) {
+            let sentSystem = false;
+            if (currentSettings.notificationsEnabled) {
+              sentSystem = await sendMobileSystemNotification({
+                title: "Mini Message · 好友邀請",
+                body: `${senderName} 想加你為好友`,
+                tag: `req-${row.id}`,
+                icon: senderProfile?.avatar_url || undefined,
+              });
+            }
+
+            if (!sentSystem && currentSettings.inAppBannerEnabled) {
               triggerInAppBanner({
                 id: `req-${row.id}`,
                 type: "friend_request",
@@ -584,24 +650,6 @@ export default function Home() {
                 preview: "向你傳送了好友邀請",
                 createdAt: row.created_at || new Date().toISOString(),
               });
-            }
-
-            if (
-              currentSettings.notificationsEnabled &&
-              typeof window !== "undefined" &&
-              "Notification" in window &&
-              Notification.permission === "granted" &&
-              document.visibilityState !== "visible"
-            ) {
-              const n = new Notification("Mini Message · 好友邀請", {
-                body: `${senderName} 想加你為好友`,
-                icon: senderProfile?.avatar_url || undefined,
-                tag: `req-${row.id}`,
-              });
-              n.onclick = () => {
-                window.focus();
-                n.close();
-              };
             }
           }
         }
@@ -661,7 +709,6 @@ export default function Home() {
           const incoming = payload.new as Message;
           if (incoming.deleted_by?.includes(currentUser.id)) return;
 
-          // 自己發出的訊息：更新列表預覽
           if (incoming.sender_id === currentUser.id) {
             setLastMessageByFriend((prev) => ({
               ...prev,
@@ -672,7 +719,6 @@ export default function Home() {
 
           if (incoming.receiver_id !== currentUser.id) return;
 
-          // 更新該好友的最新訊息預覽
           setLastMessageByFriend((prev) => ({
             ...prev,
             [incoming.sender_id]: incoming,
@@ -684,6 +730,7 @@ export default function Home() {
           const isActivelyChattingWithSender =
             selectedUserIdRef.current === incoming.sender_id && isPageVisible;
 
+          // 正在該好友聊天室畫面中直接閱讀時，不重複跳出系統通知
           if (isActivelyChattingWithSender) {
             return;
           }
@@ -714,13 +761,25 @@ export default function Home() {
           const previewText = formatNotificationPreview(incoming);
           const currentSettings = settingsRef.current;
 
-          // 1. 播放收訊提示音
           if (currentSettings.soundEnabled) {
             playMessageChime();
           }
 
-          // 2. 顯示站內頂部浮動通知橫幅（當在列表頁或正與其他人聊天時）
+          // 優先派發手機系統通知（ServiceWorkerRegistration.showNotification）
+          let sentSystem = false;
+          if (currentSettings.notificationsEnabled) {
+            sentSystem = await sendMobileSystemNotification({
+              title: senderName,
+              body: previewText,
+              tag: `chat-${incoming.sender_id}`,
+              senderId: incoming.sender_id,
+              icon: senderProfile?.avatar_url || undefined,
+            });
+          }
+
+          // 若手機尚未允許系統通知或處於一般瀏覽器分頁且開啟站內橫幅，提供備援提示
           if (
+            !sentSystem &&
             currentSettings.inAppBannerEnabled &&
             selectedUserIdRef.current !== incoming.sender_id
           ) {
@@ -733,26 +792,6 @@ export default function Home() {
               preview: previewText,
               createdAt: incoming.created_at,
             });
-          }
-
-          // 3. 發送系統／瀏覽器通知（當視窗不在前景時）
-          if (
-            currentSettings.notificationsEnabled &&
-            typeof window !== "undefined" &&
-            "Notification" in window &&
-            Notification.permission === "granted" &&
-            (!isPageVisible || !document.hasFocus())
-          ) {
-            const notif = new Notification(senderName, {
-              body: previewText,
-              icon: senderProfile?.avatar_url || undefined,
-              tag: `chat-${incoming.sender_id}`,
-            });
-            notif.onclick = () => {
-              window.focus();
-              handleOpenChatWithFriend(incoming.sender_id);
-              notif.close();
-            };
           }
         }
       )
@@ -794,12 +833,7 @@ export default function Home() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [
-    currentUser,
-    syncFriendData,
-    triggerInAppBanner,
-    handleOpenChatWithFriend,
-  ]);
+  }, [currentUser, syncFriendData, triggerInAppBanner]);
 
   useEffect(() => {
     if (!currentUser) return;
@@ -834,7 +868,6 @@ export default function Home() {
     [friendships, currentUser?.id]
   );
 
-  // 計算總未讀新訊息數量（含好友邀請）
   const totalUnreadMessages = useMemo(
     () =>
       Object.values(unreadByFriend).reduce(
@@ -846,7 +879,7 @@ export default function Home() {
 
   const totalBadgeCount = totalUnreadMessages + incomingRequests.length;
 
-  // 同步更新瀏覽器分頁標題與 PWA 主畫面圖示未讀數字角標
+  // 同步更新手機主畫面 App 圖示角標（Badging API）與網頁標題
   useEffect(() => {
     if (typeof document !== "undefined") {
       document.title =
@@ -868,7 +901,6 @@ export default function Home() {
     }
   }, [totalBadgeCount]);
 
-  // 依據最新訊息時間排序好友列表（有新訊息自動排最前面）
   const sortedFriends = useMemo(() => {
     return [...friends].sort((a, b) => {
       const timeA = lastMessageByFriend[a.id]?.created_at
@@ -1274,11 +1306,21 @@ export default function Home() {
         ...savedAccounts,
       ];
 
+  const showEnableSystemNotifBar =
+    settings.notificationsEnabled &&
+    mobileNotifStatus.supported &&
+    mobileNotifStatus.permission === "default";
+
+  const showIOSAddToHomeHint =
+    settings.notificationsEnabled &&
+    mobileNotifStatus.isIOS &&
+    !mobileNotifStatus.isStandalone;
+
   return (
     <main className="relative box-border flex h-[100dvh] w-full max-w-[100vw] overflow-hidden bg-[#09090b] pt-[max(0.25rem,env(safe-area-inset-top))] pb-[max(0.25rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] sm:px-3 sm:py-2">
-      {/* 站內頂部即時浮動通知橫幅（IG / iOS Heads-up Style） */}
+      {/* 備援站內通知橫幅（僅在手機尚未授權系統通知時使用） */}
       {inAppBanner && (
-        <div className="fixed left-1/2 top-4 z-50 w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2 animate-in fade-in slide-in-from-top-3 duration-200">
+        <div className="fixed left-1/2 top-4 z-50 w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2">
           <div
             onClick={() => {
               const targetBanner = inAppBanner;
@@ -1331,11 +1373,10 @@ export default function Home() {
             selectedUser ? "hidden md:flex" : "flex"
           }`}
         >
-          {/* 頂部個人資訊列：頭像左邊放置「設定按鈕」 */}
+          {/* 頂部個人資訊列 */}
           <div className="border-b border-zinc-800/80 px-3.5 py-3.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2.5">
-                {/* 頭像左側的設定按鈕（有未開啟權限時顯示小圓點提示） */}
                 <button
                   type="button"
                   onClick={() => setShowSettingsModal(true)}
@@ -1343,10 +1384,9 @@ export default function Home() {
                   title={t.settingsTitle}
                 >
                   <Settings className="h-4 w-4" />
-                  {settings.notificationsEnabled &&
-                    notifPermission === "default" && (
-                      <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-[#111114]" />
-                    )}
+                  {showEnableSystemNotifBar && (
+                    <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-[#111114]" />
+                  )}
                 </button>
 
                 <input
@@ -1357,7 +1397,6 @@ export default function Home() {
                   className="hidden"
                 />
 
-                {/* 個人頭像（短按換照片，長按切換帳戶） */}
                 <button
                   type="button"
                   onPointerDown={handleAvatarPointerDown}
@@ -1404,19 +1443,20 @@ export default function Home() {
               </div>
 
               <div className="flex shrink-0 items-center gap-0.5">
-                {/* 通知快捷開關按鈕 */}
                 <button
                   type="button"
                   onClick={() => setShowSettingsModal(true)}
                   className="relative rounded-full p-2 text-zinc-400 transition hover:bg-zinc-800 hover:text-indigo-300"
-                  title="通知與音效設定"
+                  title="手機系統通知設定"
                 >
-                  {settings.notificationsEnabled ||
-                  settings.inAppBannerEnabled ? (
-                    <Bell className="h-4 w-4 text-indigo-400" />
-                  ) : (
-                    <Bell className="h-4 w-4 text-zinc-500" />
-                  )}
+                  <Bell
+                    className={`h-4 w-4 ${
+                      mobileNotifStatus.permission === "granted" &&
+                      settings.notificationsEnabled
+                        ? "text-indigo-400"
+                        : "text-zinc-500"
+                    }`}
+                  />
                   {totalUnreadMessages > 0 && (
                     <span className="absolute right-1 top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white">
                       {totalUnreadMessages > 99 ? "99+" : totalUnreadMessages}
@@ -1424,7 +1464,6 @@ export default function Home() {
                   )}
                 </button>
 
-                {/* 一鍵全螢幕切換按鈕 */}
                 <button
                   type="button"
                   onClick={toggleFullscreen}
@@ -1464,6 +1503,35 @@ export default function Home() {
               </p>
             )}
           </div>
+
+          {/* 手機系統通知一鍵授權引導條 */}
+          {showEnableSystemNotifBar && (
+            <div className="flex items-center justify-between gap-2 border-b border-indigo-500/25 bg-indigo-950/35 px-3.5 py-2.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <Smartphone className="h-4 w-4 shrink-0 text-indigo-400" />
+                <p className="truncate text-xs font-medium text-indigo-200">
+                  開啟手機系統通知，不錯過新訊息
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleEnableMobileNotifications}
+                className="shrink-0 rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white shadow transition hover:bg-indigo-500"
+              >
+                立即允許
+              </button>
+            </div>
+          )}
+
+          {/* iPhone Safari 尚未加入主畫面時的系統通知引導 */}
+          {showIOSAddToHomeHint && (
+            <div className="flex items-center gap-2 border-b border-amber-500/20 bg-amber-950/25 px-3.5 py-2 text-[11px] text-amber-200">
+              <Smartphone className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <span>
+                iPhone 請點 Safari 底部「分享」→「加入主畫面」，即可開啟手機系統通知
+              </span>
+            </div>
+          )}
 
           {/* IG 搜尋名字加好友輸入框 */}
           <div className="border-b border-zinc-800/60 p-3">
@@ -1802,7 +1870,7 @@ export default function Home() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-t-3xl border border-zinc-800 bg-[#16161b] p-5 shadow-2xl sm:rounded-3xl"
+            className="w-full max-w-md rounded-t-3xl border border-zinc-800 bg-[#16161c] p-5 shadow-2xl sm:rounded-3xl"
           >
             <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-zinc-700 sm:hidden" />
 
@@ -1858,20 +1926,24 @@ export default function Home() {
                 </div>
               </div>
 
-              {/* 2. 收發通知、提示音、已讀回條開關 */}
+              {/* 2. 手機系統通知與音效設定 */}
               <div className="divide-y divide-zinc-800/80 rounded-2xl border border-zinc-800/80 bg-zinc-900/60">
-                {/* 系統背景推播通知 */}
                 <div className="flex items-center justify-between p-3.5">
                   <div className="flex items-center gap-3">
-                    <Bell className="h-4 w-4 shrink-0 text-indigo-400" />
+                    <Smartphone className="h-4 w-4 shrink-0 text-indigo-400" />
                     <div>
                       <p className="text-xs font-semibold text-zinc-100">
-                        {t.notificationsLabel}
+                        手機系統通知
                       </p>
                       <p className="text-[11px] text-zinc-500">
-                        {notifPermission === "denied"
-                          ? "瀏覽器已封鎖通知權限，請至網址列開啟"
-                          : t.notificationsDesc}
+                        {mobileNotifStatus.permission === "granted"
+                          ? "已授權，收到新訊息將推播至手機通知列"
+                          : mobileNotifStatus.permission === "denied"
+                          ? "已被封鎖，請至手機／瀏覽器網站設定開啟通知"
+                          : mobileNotifStatus.isIOS &&
+                            !mobileNotifStatus.isStandalone
+                          ? "iPhone 請先「加入主畫面」再開啟系統通知"
+                          : "透過手機通知中心顯示新訊息與好友邀請"}
                       </p>
                     </div>
                   </div>
@@ -1891,40 +1963,6 @@ export default function Home() {
                     <span
                       className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition ${
                         settings.notificationsEnabled ? "left-5" : "left-0.5"
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                {/* 站內頂部浮動通知橫幅 */}
-                <div className="flex items-center justify-between p-3.5">
-                  <div className="flex items-center gap-3">
-                    <BellRing className="h-4 w-4 shrink-0 text-indigo-400" />
-                    <div>
-                      <p className="text-xs font-semibold text-zinc-100">
-                        站內新訊息浮動橫幅
-                      </p>
-                      <p className="text-[11px] text-zinc-500">
-                        收到新訊息時在畫面頂部彈出快速預覽卡片
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateSettings({
-                        inAppBannerEnabled: !settings.inAppBannerEnabled,
-                      })
-                    }
-                    className={`relative h-6 w-11 shrink-0 rounded-full transition ${
-                      settings.inAppBannerEnabled
-                        ? "bg-indigo-600"
-                        : "bg-zinc-700"
-                    }`}
-                  >
-                    <span
-                      className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition ${
-                        settings.inAppBannerEnabled ? "left-5" : "left-0.5"
                       }`}
                     />
                   </button>
@@ -2026,15 +2064,15 @@ export default function Home() {
                   </button>
                 </div>
 
-                {/* 測試通知按鈕 */}
+                {/* 發送測試手機系統通知 */}
                 <div className="p-3">
                   <button
                     type="button"
                     onClick={handleSendTestNotification}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-indigo-500/30 bg-indigo-500/15 py-2 text-xs font-semibold text-indigo-300 transition hover:bg-indigo-500/25"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-indigo-500/30 bg-indigo-500/15 py-2.5 text-xs font-semibold text-indigo-300 transition hover:bg-indigo-500/25"
                   >
                     <BellRing className="h-3.5 w-3.5" />
-                    <span>發送測試通知（橫幅 + 音效 + 系統通知）</span>
+                    <span>發送測試手機系統通知</span>
                   </button>
                 </div>
               </div>
