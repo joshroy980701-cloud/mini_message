@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
-  BookmarkCheck,
   BookmarkPlus,
   Camera,
   Check,
@@ -104,7 +103,7 @@ function parseGalleryUrls(rawUrl?: string | null): string[] {
 
 function summarizeMessage(msg?: ChatMessage | null): string {
   if (!msg) return "原始訊息";
-  if (msg.is_unsent) return "無法顯示訊息";
+  if (msg.is_unsent) return "已收回的訊息";
   if (msg.file_type === "sticker/builtin") {
     return `[貼圖] ${msg.file_name || ""}`.trim();
   }
@@ -294,7 +293,7 @@ export default function ChatWindow({
       .limit(200);
 
     const list = ((data as ChatMessage[]) || []).filter(
-      (m) => !isDeletedForUser(m.deleted_by, currentUser.id)
+      (m) => !m.is_unsent && !isDeletedForUser(m.deleted_by, currentUser.id)
     );
     setMessages(list);
     setLoading(false);
@@ -344,7 +343,11 @@ export default function ChatWindow({
             (msg.sender_id === receiver.id &&
               msg.receiver_id === currentUser.id);
 
-          if (!isRelevant || isDeletedForUser(msg.deleted_by, currentUser.id)) {
+          if (
+            !isRelevant ||
+            msg.is_unsent ||
+            isDeletedForUser(msg.deleted_by, currentUser.id)
+          ) {
             return;
           }
 
@@ -371,8 +374,15 @@ export default function ChatWindow({
         },
         (payload) => {
           const updated = payload.new as ChatMessage;
-          if (isDeletedForUser(updated.deleted_by, currentUser.id)) {
+          if (
+            updated.is_unsent ||
+            isDeletedForUser(updated.deleted_by, currentUser.id)
+          ) {
             setMessages((prev) => prev.filter((m) => m.id !== updated.id));
+            setPinnedMsgId((prev) => (prev === updated.id ? null : prev));
+            setContextMenuMsg((prev) =>
+              prev?.id === updated.id ? null : prev
+            );
             return;
           }
           setMessages((prev) =>
@@ -782,6 +792,18 @@ export default function ChatWindow({
   const handleUnsendMessage = async (msg: ChatMessage) => {
     setContextMenuMsg(null);
     if (msg.sender_id !== currentUser.id) return;
+
+    // 立即從畫面移除該則訊息
+    setMessages((prev) => prev.filter((m) => m.id !== msg.id));
+    if (pinnedMsgId === msg.id) {
+      setPinnedMsgId(null);
+      try {
+        window.localStorage.removeItem(pinStorageKey);
+      } catch {
+        // 忽略本機儲存限制
+      }
+    }
+
     await supabase
       .from("messages")
       .update({
@@ -943,19 +965,23 @@ export default function ChatWindow({
     }
   };
 
+  const visibleMessages = messages.filter(
+    (m) => !m.is_unsent && !isDeletedForUser(m.deleted_by, currentUser.id)
+  );
+
   const pinnedMessage = pinnedMsgId
-    ? messages.find((m) => m.id === pinnedMsgId && !m.is_unsent) || null
+    ? visibleMessages.find((m) => m.id === pinnedMsgId) || null
     : null;
 
   const displayedMessages = inChatQuery.trim()
-    ? messages.filter((m) =>
+    ? visibleMessages.filter((m) =>
         m.content?.toLowerCase().includes(inChatQuery.trim().toLowerCase())
       )
-    : messages;
+    : visibleMessages;
 
-  const lastMyMessageId = [...messages]
+  const lastMyMessageId = [...visibleMessages]
     .reverse()
-    .find((m) => m.sender_id === currentUser.id && !m.is_unsent)?.id;
+    .find((m) => m.sender_id === currentUser.id)?.id;
 
   return (
     <div className="relative flex h-full w-full flex-col bg-black text-white">
@@ -1142,14 +1168,11 @@ export default function ChatWindow({
             const isSticker =
               msg.file_type === "sticker/builtin" ||
               msg.file_type === "sticker/image";
-            const isGif =
-              msg.file_type === "image/gif" ||
-              msg.file_type === "sticker/image";
             const isGallery = msg.file_type === "image/gallery";
             const galleryUrls = isGallery ? parseGalleryUrls(msg.file_url) : [];
 
             const repliedMsg = msg.reply_to_id
-              ? messages.find((m) => m.id === msg.reply_to_id) || null
+              ? visibleMessages.find((m) => m.id === msg.reply_to_id) || null
               : null;
 
             const reactionEntries = Object.entries(getMessageReactions(msg));
@@ -1163,9 +1186,44 @@ export default function ChatWindow({
                   </div>
                 )}
 
-                {msg.is_unsent ? (
+                <div
+                  id={`msg-item-${msg.id}`}
+                  onDoubleClick={() => handleDoubleTapHeart(msg)}
+                  onTouchStart={(e) => handleMessageTouchStart(e, msg)}
+                  onTouchMove={(e) => handleMessageTouchMove(e, msg)}
+                  onTouchEnd={() => handleMessageTouchEnd(msg)}
+                  onTouchCancel={() => handleMessageTouchEnd(msg)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    openContextMenuFor(msg);
+                  }}
+                  className="relative select-none transition-shadow"
+                >
+                  {currentOffset < -12 && (
+                    <div
+                      style={{
+                        opacity: Math.min(1, Math.abs(currentOffset) / 48),
+                        transform: `scale(${Math.min(
+                          1.1,
+                          0.75 + Math.abs(currentOffset) / 140
+                        )})`,
+                      }}
+                      className="pointer-events-none absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-[#262626] text-white shadow-lg"
+                    >
+                      <Reply className="h-4 w-4" />
+                    </div>
+                  )}
+
                   <div
-                    className={`flex items-end gap-2 ${
+                    style={{
+                      transform:
+                        currentOffset !== 0
+                          ? `translateX(${currentOffset}px)`
+                          : undefined,
+                      transition:
+                        swipingMsgId === msg.id ? "none" : "transform 0.18s ease",
+                    }}
+                    className={`group flex items-end gap-2 ${
                       isMine ? "justify-end" : "justify-start"
                     }`}
                   >
@@ -1176,239 +1234,178 @@ export default function ChatWindow({
                         size="sm"
                       />
                     )}
-                    <div className="max-w-[72%] rounded-[20px] bg-[#262626] px-4 py-2.5 text-left">
-                      <p className="text-[13px] font-semibold text-white">
-                        無法顯示訊息
-                      </p>
-                      <p className="mt-0.5 text-[12px] leading-snug text-[#a8a8a8]">
-                        {isMine
-                          ? "你已收回這則訊息。"
-                          : "此內容可能已被內容擁有者刪除，或因隱私設定而無法顯示。"}
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  <div
-                    id={`msg-item-${msg.id}`}
-                    onDoubleClick={() => handleDoubleTapHeart(msg)}
-                    onTouchStart={(e) => handleMessageTouchStart(e, msg)}
-                    onTouchMove={(e) => handleMessageTouchMove(e, msg)}
-                    onTouchEnd={() => handleMessageTouchEnd(msg)}
-                    onTouchCancel={() => handleMessageTouchEnd(msg)}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      openContextMenuFor(msg);
-                    }}
-                    className="relative select-none transition-shadow"
-                  >
-                    {currentOffset < -12 && (
-                      <div
-                        style={{
-                          opacity: Math.min(1, Math.abs(currentOffset) / 48),
-                          transform: `scale(${Math.min(
-                            1.1,
-                            0.75 + Math.abs(currentOffset) / 140
-                          )})`,
-                        }}
-                        className="pointer-events-none absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-[#262626] text-white shadow-lg"
-                      >
-                        <Reply className="h-4 w-4" />
-                      </div>
-                    )}
 
                     <div
-                      style={{
-                        transform:
-                          currentOffset !== 0
-                            ? `translateX(${currentOffset}px)`
-                            : undefined,
-                        transition:
-                          swipingMsgId === msg.id
-                            ? "none"
-                            : "transform 0.18s ease",
-                      }}
-                      className={`group flex items-end gap-2 ${
-                        isMine ? "justify-end" : "justify-start"
+                      className={`flex max-w-[75%] flex-col ${
+                        isMine ? "items-end" : "items-start"
                       }`}
                     >
-                      {!isMine && (
-                        <Avatar
-                          username={safeReceiverName}
-                          avatarUrl={receiver?.avatar_url}
-                          size="sm"
-                        />
+                      {msg.reply_to_id && (
+                        <button
+                          type="button"
+                          onClick={() => scrollToMessageById(msg.reply_to_id!)}
+                          className="mb-1 max-w-full rounded-2xl bg-[#1a1a1a] px-3 py-1.5 text-left text-[11px] text-[#a8a8a8] transition hover:bg-[#262626]"
+                        >
+                          <span className="block text-[10px] text-[#8e8e8e]">
+                            回覆{" "}
+                            {repliedMsg
+                              ? repliedMsg.sender_id === currentUser.id
+                                ? "自己"
+                                : safeReceiverName
+                              : "已收回的訊息"}
+                          </span>
+                          <span className="line-clamp-1 text-[#d4d4d4]">
+                            {repliedMsg
+                              ? summarizeMessage(repliedMsg)
+                              : "原始訊息已收回"}
+                          </span>
+                        </button>
                       )}
 
-                      <div
-                        className={`flex max-w-[75%] flex-col ${
-                          isMine ? "items-end" : "items-start"
-                        }`}
-                      >
-                        {msg.reply_to_id && (
-                          <button
-                            type="button"
-                            onClick={() => scrollToMessageById(msg.reply_to_id!)}
-                            className="mb-1 max-w-full rounded-2xl bg-[#1a1a1a] px-3 py-1.5 text-left text-[11px] text-[#a8a8a8] transition hover:bg-[#262626]"
-                          >
-                            <span className="block text-[10px] text-[#8e8e8e]">
-                              回覆{" "}
-                              {repliedMsg
-                                ? repliedMsg.sender_id === currentUser.id
-                                  ? "自己"
-                                  : safeReceiverName
-                                : "訊息"}
-                            </span>
-                            <span className="line-clamp-1 text-[#d4d4d4]">
-                              {summarizeMessage(repliedMsg)}
-                            </span>
-                          </button>
+                      <div className="relative">
+                        {heartBurstMsgId === msg.id && (
+                          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+                            <span className="absolute h-14 w-14 animate-ping rounded-full bg-rose-500/40" />
+                            <Heart className="h-12 w-12 fill-rose-500 text-rose-500 drop-shadow-[0_4px_16px_rgba(244,63,94,0.85)]" />
+                          </div>
                         )}
 
-                        <div className="relative">
-                          {heartBurstMsgId === msg.id && (
-                            <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
-                              <span className="absolute h-14 w-14 animate-ping rounded-full bg-rose-500/40" />
-                              <Heart className="h-12 w-12 fill-rose-500 text-rose-500 drop-shadow-[0_4px_16px_rgba(244,63,94,0.85)]" />
-                            </div>
-                          )}
+                        {isGallery && galleryUrls.length > 0 ? (
+                          <div
+                            className={`grid gap-1 overflow-hidden rounded-[22px] bg-[#1a1a1a] p-1 ${
+                              galleryUrls.length === 2 ||
+                              galleryUrls.length === 4
+                                ? "grid-cols-2"
+                                : "grid-cols-3"
+                            }`}
+                          >
+                            {galleryUrls.map((imgUrl, gIdx) => (
+                              <button
+                                key={`${msg.id}-img-${gIdx}`}
+                                type="button"
+                                onClick={() =>
+                                  handleImageClickWithDoubleTapGuard(
+                                    msg,
+                                    galleryUrls,
+                                    gIdx
+                                  )
+                                }
+                                className="relative aspect-square w-24 overflow-hidden rounded-2xl bg-black sm:w-28"
+                              >
+                                <img
+                                  src={imgUrl}
+                                  alt={`相片 ${gIdx + 1}`}
+                                  loading="lazy"
+                                  className="h-full w-full object-cover"
+                                />
+                              </button>
+                            ))}
+                          </div>
+                        ) : isSticker && msg.file_url ? (
+                          <div className="relative">
+                            <img
+                              src={msg.file_url}
+                              alt={msg.file_name || "貼圖"}
+                              className="h-28 w-28 rounded-2xl object-contain sm:h-32 sm:w-32"
+                            />
+                          </div>
+                        ) : msg.file_url &&
+                          msg.file_type?.startsWith("image/") ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleImageClickWithDoubleTapGuard(
+                                msg,
+                                [msg.file_url!],
+                                0
+                              )
+                            }
+                            className="overflow-hidden rounded-[22px] bg-[#1a1a1a]"
+                          >
+                            <img
+                              src={msg.file_url}
+                              alt={msg.file_name || "圖片"}
+                              className="max-h-64 max-w-full object-contain"
+                            />
+                          </button>
+                        ) : (
+                          <div
+                            className={`rounded-[22px] px-4 py-2.5 leading-snug break-words ${fontSizeClass} ${
+                              isMine
+                                ? "bg-gradient-to-br from-[#9333ea] via-[#7c3aed] to-[#6d28d9] text-white"
+                                : "bg-[#262626] text-[#f5f5f5]"
+                            }`}
+                          >
+                            {msg.content}
+                          </div>
+                        )}
+                      </div>
 
-                          {isGallery && galleryUrls.length > 0 ? (
-                            <div
-                              className={`grid gap-1 overflow-hidden rounded-[22px] bg-[#1a1a1a] p-1 ${
-                                galleryUrls.length === 2 ||
-                                galleryUrls.length === 4
-                                  ? "grid-cols-2"
-                                  : "grid-cols-3"
-                              }`}
-                            >
-                              {galleryUrls.map((imgUrl, gIdx) => (
-                                <button
-                                  key={`${msg.id}-img-${gIdx}`}
-                                  type="button"
-                                  onClick={() =>
-                                    handleImageClickWithDoubleTapGuard(
-                                      msg,
-                                      galleryUrls,
-                                      gIdx
-                                    )
-                                  }
-                                  className="relative aspect-square w-24 overflow-hidden rounded-2xl bg-black sm:w-28"
-                                >
-                                  <img
-                                    src={imgUrl}
-                                    alt={`相片 ${gIdx + 1}`}
-                                    loading="lazy"
-                                    className="h-full w-full object-cover"
-                                  />
-                                </button>
-                              ))}
-                            </div>
-                          ) : isSticker && msg.file_url ? (
-                            <div className="relative">
-                              <img
-                                src={msg.file_url}
-                                alt={msg.file_name || "貼圖"}
-                                className="h-28 w-28 rounded-2xl object-contain sm:h-32 sm:w-32"
-                              />
-                            </div>
-                          ) : msg.file_url &&
-                            msg.file_type?.startsWith("image/") ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleImageClickWithDoubleTapGuard(
-                                  msg,
-                                  [msg.file_url!],
-                                  0
-                                )
-                              }
-                              className="overflow-hidden rounded-[22px] bg-[#1a1a1a]"
-                            >
-                              <img
-                                src={msg.file_url}
-                                alt={msg.file_name || "圖片"}
-                                className="max-h-64 max-w-full object-contain"
-                              />
-                            </button>
+                      {/* 翻譯結果顯示區 */}
+                      {(translations[msg.id] || translatingId === msg.id) && (
+                        <div className="mt-1 rounded-2xl border border-[#262626] bg-[#141414] px-3 py-1.5 text-xs text-[#d4d4d4]">
+                          {translatingId === msg.id ? (
+                            <span className="flex items-center gap-1.5 text-[#8e8e8e]">
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                              翻譯中...
+                            </span>
                           ) : (
-                            <div
-                              className={`rounded-[22px] px-4 py-2.5 leading-snug break-words ${fontSizeClass} ${
-                                isMine
-                                  ? "bg-gradient-to-br from-[#9333ea] via-[#7c3aed] to-[#6d28d9] text-white"
-                                  : "bg-[#262626] text-[#f5f5f5]"
-                              }`}
-                            >
-                              {msg.content}
-                            </div>
+                            <>
+                              <span className="block text-[10px] text-[#a855f7]">
+                                翻譯結果
+                              </span>
+                              <span>{translations[msg.id]}</span>
+                            </>
                           )}
                         </div>
+                      )}
 
-                        {/* 翻譯結果顯示區 */}
-                        {(translations[msg.id] || translatingId === msg.id) && (
-                          <div className="mt-1 rounded-2xl border border-[#262626] bg-[#141414] px-3 py-1.5 text-xs text-[#d4d4d4]">
-                            {translatingId === msg.id ? (
-                              <span className="flex items-center gap-1.5 text-[#8e8e8e]">
-                                <Loader2 className="h-3 w-3 animate-spin" />
-                                翻譯中...
-                              </span>
+                      {/* 左下／右下角小型黑底愛心反應膠囊 */}
+                      {reactionEntries.length > 0 && (
+                        <div
+                          className={`-mt-2 z-10 flex flex-wrap items-center gap-1 ${
+                            isMine ? "justify-end pr-2" : "justify-start pl-2"
+                          }`}
+                        >
+                          {reactionEntries.map(([emoji, users]) => (
+                            <button
+                              key={`${msg.id}-rx-${emoji}`}
+                              type="button"
+                              onClick={() => handleToggleReaction(msg, emoji)}
+                              className="inline-flex items-center gap-1 rounded-full border-2 border-black bg-[#262626] px-2 py-0.5 text-xs text-white shadow transition active:scale-90"
+                            >
+                              <span>{emoji}</span>
+                              {users.length > 1 && (
+                                <span className="text-[10px] font-semibold text-[#d4d4d4]">
+                                  {users.length}
+                                </span>
+                              )}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* 最後一則自己訊息的已讀狀態 */}
+                      {isMine &&
+                        msg.id === lastMyMessageId &&
+                        settings?.readReceiptsEnabled && (
+                          <div className="mt-1 flex items-center gap-1 pr-1 text-[11px] text-[#8e8e8e]">
+                            {msg.read_at ? (
+                              <>
+                                <CheckCheck className="h-3 w-3 text-[#a855f7]" />
+                                <span>已讀</span>
+                              </>
                             ) : (
                               <>
-                                <span className="block text-[10px] text-[#a855f7]">
-                                  翻譯結果
-                                </span>
-                                <span>{translations[msg.id]}</span>
+                                <Check className="h-3 w-3" />
+                                <span>已傳送</span>
                               </>
                             )}
                           </div>
                         )}
-
-                        {/* 截圖同款左下／右下角小型黑底愛心反應膠囊 */}
-                        {reactionEntries.length > 0 && (
-                          <div
-                            className={`-mt-2 z-10 flex flex-wrap items-center gap-1 ${
-                              isMine ? "justify-end pr-2" : "justify-start pl-2"
-                            }`}
-                          >
-                            {reactionEntries.map(([emoji, users]) => (
-                              <button
-                                key={`${msg.id}-rx-${emoji}`}
-                                type="button"
-                                onClick={() => handleToggleReaction(msg, emoji)}
-                                className="inline-flex items-center gap-1 rounded-full border-2 border-black bg-[#262626] px-2 py-0.5 text-xs text-white shadow transition active:scale-90"
-                              >
-                                <span>{emoji}</span>
-                                {users.length > 1 && (
-                                  <span className="text-[10px] font-semibold text-[#d4d4d4]">
-                                    {users.length}
-                                  </span>
-                                )}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-
-                        {/* 最後一則自己訊息的已讀狀態 */}
-                        {isMine &&
-                          msg.id === lastMyMessageId &&
-                          settings?.readReceiptsEnabled && (
-                            <div className="mt-1 flex items-center gap-1 pr-1 text-[11px] text-[#8e8e8e]">
-                              {msg.read_at ? (
-                                <>
-                                  <CheckCheck className="h-3 w-3 text-[#a855f7]" />
-                                  <span>已讀</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Check className="h-3 w-3" />
-                                  <span>已傳送</span>
-                                </>
-                              )}
-                            </div>
-                          )}
-                      </div>
                     </div>
                   </div>
-                )}
+                </div>
               </div>
             );
           })
@@ -1467,7 +1464,7 @@ export default function ChatWindow({
         />
       )}
 
-      {/* 截圖同款 Instagram 膠囊底部輸入列 */}
+      {/* Instagram 膠囊底部輸入列 */}
       <div className="bg-black px-3 py-2">
         <form
           onSubmit={handleSendText}
@@ -1654,7 +1651,7 @@ export default function ChatWindow({
         </div>
       )}
 
-      {/* 截圖同款 Instagram 長按選單（按住可發射心情拉炮 + 直立式功能表） */}
+      {/* Instagram 長按選單（按住可發射心情拉炮 + 直立式功能表） */}
       {contextMenuMsg && (
         <div
           onClick={() => setContextMenuMsg(null)}
@@ -1664,7 +1661,7 @@ export default function ChatWindow({
             onClick={(e) => e.stopPropagation()}
             className="flex w-full max-w-sm flex-col items-center"
           >
-            {/* 頂部心情回應膠囊（含「按住可發射心情拉炮」提示） */}
+            {/* 頂部心情回應膠囊 */}
             <div className="w-full rounded-[26px] bg-[#262626] px-3 py-2.5 shadow-2xl">
               <p className="mb-1.5 text-center text-[11px] font-medium text-[#a8a8a8]">
                 按住可發射心情拉炮
@@ -1759,7 +1756,7 @@ export default function ChatWindow({
               </span>
             </div>
 
-            {/* 截圖同款右側對齊直立式功能表 */}
+            {/* 右側對齊直立式功能表 */}
             <div className="w-60 self-end overflow-hidden rounded-2xl bg-[#262626] shadow-2xl">
               <button
                 type="button"
