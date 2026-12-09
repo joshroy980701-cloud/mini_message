@@ -71,8 +71,6 @@ interface ConfettiParticle {
 const IG_PRIMARY_REACTIONS = ["❤️", "😂", "😮", "😢", "😡", "👍"];
 const IG_EXTRA_REACTIONS = ["🔥", "🎉", "🥳", "😍", "🙏", "👌", "💯", "😭"];
 const CHAT_CACHE_PREFIX = "mini_msg_room_v1_";
-const CHAT_MESSAGE_COLUMNS =
-  "id, sender_id, receiver_id, content, file_url, file_type, file_name, read_at, is_unsent, deleted_by, reply_to_id, reactions, created_at";
 
 const roomMemoryCache = new Map<string, ChatMessage[]>();
 
@@ -279,7 +277,6 @@ export default function ChatWindow({
   const [, setSavedGifUrls] = useState<Record<string, boolean>>({});
   const [isReceiverTyping, setIsReceiverTyping] = useState(false);
 
-  // 對話內關鍵字與月份篩選列
   const [showInChatSearch, setShowInChatSearch] = useState(false);
   const [inChatQuery, setInChatQuery] = useState("");
   const [selectedChatMonth, setSelectedChatMonth] = useState<string>("all");
@@ -421,7 +418,7 @@ export default function ChatWindow({
     const [{ data }] = await Promise.all([
       supabase
         .from("messages")
-        .select(CHAT_MESSAGE_COLUMNS)
+        .select("*")
         .or(
           `and(sender_id.eq.${currentUser.id},receiver_id.eq.${receiver.id}),and(sender_id.eq.${receiver.id},receiver_id.eq.${currentUser.id})`
         )
@@ -704,7 +701,7 @@ export default function ChatWindow({
     let { data, error } = await supabase
       .from("messages")
       .insert(insertPayload as never)
-      .select(CHAT_MESSAGE_COLUMNS)
+      .select("*")
       .single();
 
     if (error && payload.reply_to_id) {
@@ -718,7 +715,7 @@ export default function ChatWindow({
             ? `${quoteText}${baseRow.content}`
             : baseRow.content,
         } as never)
-        .select(CHAT_MESSAGE_COLUMNS)
+        .select("*")
         .single();
       data = fallbackRes.data;
       error = fallbackRes.error;
@@ -1178,7 +1175,6 @@ export default function ChatWindow({
     [messages, currentUser.id]
   );
 
-  // O(1) 回覆訊息查詢索引表
   const messageByIdMap = useMemo(() => {
     const map = new Map<string, ChatMessage>();
     for (const m of visibleMessages) {
@@ -1187,7 +1183,6 @@ export default function ChatWindow({
     return map;
   }, [visibleMessages]);
 
-  // 萃取聊天室月份篩選膠囊清單
   const availableChatMonths = useMemo(() => {
     const set = new Set<string>();
     visibleMessages.forEach((m) => {
@@ -1232,7 +1227,6 @@ export default function ChatWindow({
       style={NO_SELECT_STYLE}
       className="relative flex h-full w-full select-none flex-col overflow-hidden bg-[#07060a] text-white"
     >
-      {/* 日系莓果與暮紫環境景深光暈 */}
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,rgba(219,39,119,0.15),transparent_58%),radial-gradient(ellipse_at_bottom_right,rgba(147,51,234,0.13),transparent_62%)]" />
 
       <style jsx>{`
@@ -1267,7 +1261,6 @@ export default function ChatWindow({
         </div>
       )}
 
-      {/* 螢幕上方懸浮雙層高光 Toast 提示膠囊 */}
       {(toastText || forwardedToast) && (
         <div className="jp-toast-capsule jp-glass-modal pointer-events-none fixed left-1/2 top-4 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold text-white">
           <Sparkles className="h-3.5 w-3.5 text-[#f472b6]" />
@@ -1275,7 +1268,6 @@ export default function ChatWindow({
         </div>
       )}
 
-      {/* 日系雜誌風雙層高光懸浮頂部導覽列 */}
       <header className="jp-glass-nav relative z-20 flex items-center justify-between px-3 py-2.5">
         <div className="flex min-w-0 items-center gap-3">
           <button
@@ -1352,7 +1344,6 @@ export default function ChatWindow({
         </div>
       </header>
 
-      {/* 對話內搜尋與月份雙層高光篩選列 */}
       {showInChatSearch && (
         <div className="relative z-10 space-y-2.5 border-b border-white/[0.08] bg-[#120f1a]/92 px-3.5 py-2.5">
           <div className="flex items-center gap-2">
@@ -1429,7 +1420,6 @@ export default function ChatWindow({
         </div>
       )}
 
-      {/* 置頂訊息雙層高光橫幅 */}
       {pinnedMessage && (
         <div
           onClick={() => scrollToMessageById(pinnedMessage.id)}
@@ -1462,7 +1452,6 @@ export default function ChatWindow({
         </div>
       )}
 
-      {/* 訊息清單區域（瀑布流進場＋雙層高光氣泡） */}
       <div className="relative z-10 flex-1 overflow-x-hidden overflow-y-auto px-3.5 py-3.5">
         {loading ? (
           <ChatMessagesSkeleton />
@@ -1695,7 +1684,6 @@ export default function ChatWindow({
                           )}
                         </div>
 
-                        {/* 翻譯結果雙層高光卡片 */}
                         {(translations[msg.id] || translatingId === msg.id) && (
                           <div className="jp-glass-card mt-1.5 rounded-2xl px-3.5 py-2 text-xs text-[#ece7f5]">
                             {translatingId === msg.id ? (
@@ -1716,7 +1704,6 @@ export default function ChatWindow({
                           </div>
                         )}
 
-                        {/* 左下／右下角小型愛心反應膠囊 */}
                         {reactionEntries.length > 0 && (
                           <div
                             className={`-mt-2 z-10 flex flex-wrap items-center gap-1 ${
@@ -1741,7 +1728,6 @@ export default function ChatWindow({
                           </div>
                         )}
 
-                        {/* 最後一則自己訊息的已讀狀態 */}
                         {isMine &&
                           msg.id === lastMyMessageId &&
                           settings?.readReceiptsEnabled && (
@@ -1786,7 +1772,6 @@ export default function ChatWindow({
         <div ref={bottomRef} />
       </div>
 
-      {/* 正在回覆雙層高光提示條 */}
       {replyingTo && (
         <div className="relative z-10 flex items-center justify-between gap-2 border-t border-white/[0.08] bg-[#14101c]/95 px-4 py-2">
           <div className="min-w-0 flex-1">
@@ -1823,7 +1808,6 @@ export default function ChatWindow({
         </div>
       )}
 
-      {/* 雙層高光懸浮毛玻璃底部輸入列（紙飛機圖示按鈕） */}
       <div className="relative z-10 bg-gradient-to-t from-[#07060a] via-[#07060a]/90 to-transparent px-3 pb-2.5 pt-1.5">
         <form
           onSubmit={handleSendText}
@@ -1925,7 +1909,6 @@ export default function ChatWindow({
         </form>
       </div>
 
-      {/* 全螢幕相片檢視器 */}
       {lightbox && lightbox.urls.length > 0 && (
         <div
           onClick={() => setLightbox(null)}
@@ -2014,7 +1997,6 @@ export default function ChatWindow({
         </div>
       )}
 
-      {/* Instagram 長按選單（日系雙層高光玻璃擬態＋停用文字反白＋選取複製功能） */}
       {contextMenuMsg && (
         <div
           style={NO_SELECT_STYLE}
@@ -2285,7 +2267,6 @@ export default function ChatWindow({
         </div>
       )}
 
-      {/* 專屬「選取複製」局部反白視窗 */}
       {selectingCopyMsg && selectingCopyMsg.content && (
         <div
           onClick={() => {
@@ -2380,7 +2361,6 @@ export default function ChatWindow({
         </div>
       )}
 
-      {/* 轉寄訊息選擇好友彈窗 */}
       {forwardingMsg && (
         <div
           onClick={() => setForwardingMsg(null)}
