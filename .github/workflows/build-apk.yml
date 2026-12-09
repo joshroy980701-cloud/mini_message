@@ -34,87 +34,117 @@ jobs:
 
       - name: Render icon.svg and generate Android app icons
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq librsvg2-bin
           pip install --quiet pillow
-          npm install --no-save --silent @resvg/resvg-js
           python3 - << 'EOF'
-          import os, re, shutil, subprocess
+          import base64, glob, os, re, shutil, subprocess
           from PIL import Image
 
-          icon_src = os.environ.get("APP_ICON_PATH", "public/icon.svg").strip()
-          if not os.path.exists(icon_src):
-              print(f"Icon not found at {icon_src}, keeping default icon.")
-              exit(0)
+          target = os.environ.get("APP_ICON_PATH", "public/icon.svg").strip()
+          icon_src = target if os.path.exists(target) else None
 
+          # 不分大小寫搜尋 public/ 與 src/app/ 下的 icon.svg
+          if not icon_src:
+              for folder in ["public", "src/app", "app"]:
+                  for f in glob.glob(os.path.join(folder, "*")):
+                      if os.path.basename(f).lower() == "icon.svg":
+                          icon_src = f
+                          break
+                  if icon_src:
+                      break
+
+          if not icon_src:
+              print("ERROR: 找不到 icon.svg，目前 public/ 內的檔案有：", os.listdir("public") if os.path.exists("public") else [])
+              exit(1)
+
+          print(f"Found icon file: {icon_src}")
+          raw_bytes = open(icon_src, "rb").read()
+          base_png = "/tmp/icon_512.png"
+          raw_img = None
+
+          # 1. 檢查是否為點陣圖改副檔名為 .svg
           try:
-              raw_img = None
-              # 1. 若檔案實際上是 PNG/JPG/WebP 改名為 .svg，直接讀取
-              try:
-                  raw_img = Image.open(icon_src).convert("RGBA")
-                  print("Detected raster image inside SVG path, loaded directly.")
-              except Exception:
-                  pass
+              raw_img = Image.open(icon_src).convert("RGBA")
+              print("Loaded raster image directly.")
+          except Exception:
+              pass
 
-              # 2. 清理 SVG 內容（移除 BOM、補齊 xmlns）並嘗試雙引擎渲染
-              if raw_img is None:
-                  svg_text = open(icon_src, "rb").read().decode("utf-8", errors="replace").lstrip("\ufeff").strip()
-                  if "<svg" in svg_text and "xmlns=" not in svg_text.split(">")[0]:
-                      svg_text = re.sub(
-                          r"<svg\b",
-                          '<svg xmlns="http://www.w3.org/2000/svg"',
-                          svg_text,
-                          count=1,
-                      )
+          # 2. 使用系統內建 Google Chrome 無頭模式高精準渲染 SVG
+          if raw_img is None:
+              svg_text = raw_bytes.decode("utf-8", errors="replace").lstrip("\ufeff").strip()
+              if "<svg" in svg_text and "xmlns=" not in svg_text.split(">")[0]:
+                  svg_text = re.sub(r"<svg\b", '<svg xmlns="http://www.w3.org/2000/svg"', svg_text, count=1)
+
+              b64_svg = base64.b64encode(svg_text.encode("utf-8")).decode("ascii")
+              html_path = "/tmp/render_icon.html"
+              html_content = f"""<!DOCTYPE html>
+              <html>
+              <head>
+              <style>
+                * {{ margin: 0; padding: 0; box-sizing: border-box; }}
+                html, body {{ width: 512px; height: 512px; overflow: hidden; background: transparent; }}
+                img {{ width: 512px; height: 512px; display: block; object-fit: contain; }}
+              </style>
+              </head>
+              <body><img src="data:image/svg+xml;base64,{b64_svg}" /></body>
+              </html>"""
+              open(html_path, "w", encoding="utf-8").write(html_content)
+
+              chrome_bin = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
+              if chrome_bin:
+                  subprocess.run([
+                      chrome_bin,
+                      "--headless=new",
+                      "--no-sandbox",
+                      "--disable-gpu",
+                      "--default-background-color=00000000",
+                      "--window-size=512,512",
+                      "--hide-scrollbars",
+                      f"--screenshot={base_png}",
+                      f"file://{html_path}"
+                  ], check=False)
+
+              if not os.path.exists(base_png):
+                  subprocess.run(["sudo", "apt-get", "update", "-qq"], check=False)
+                  subprocess.run(["sudo", "apt-get", "install", "-y", "-qq", "librsvg2-bin"], check=False)
                   cleaned_svg = "/tmp/cleaned_icon.svg"
-                  base_png = "/tmp/icon_512.png"
                   open(cleaned_svg, "w", encoding="utf-8").write(svg_text)
+                  subprocess.run(["rsvg-convert", "-w", "512", "-h", "512", cleaned_svg, "-o", base_png], check=True)
 
-                  res = subprocess.run(
-                      ["rsvg-convert", "-w", "512", "-h", "512", cleaned_svg, "-o", base_png],
-                      capture_output=True,
-                      text=True,
-                  )
-                  if res.returncode != 0 or not os.path.exists(base_png):
-                      print(f"rsvg-convert fallback triggered: {res.stderr.strip()}")
-                      node_script = (
-                          "const fs = require('fs');"
-                          "const { Resvg } = require('@resvg/resvg-js');"
-                          "const svg = fs.readFileSync('/tmp/cleaned_icon.svg', 'utf8');"
-                          "const resvg = new Resvg(svg, { fitTo: { mode: 'width', value: 512 } });"
-                          "fs.writeFileSync('/tmp/icon_512.png', resvg.render().asPng());"
-                      )
-                      subprocess.run(["node", "-e", node_script], check=True)
+              raw_img = Image.open(base_png).convert("RGBA")
 
-                  raw_img = Image.open(base_png).convert("RGBA")
+          # 確認渲染結果非全透明空白圖
+          if raw_img.getbbox() is None:
+              print("ERROR: icon.svg 渲染結果為全透明空白圖，檔案前 500 字元如下：")
+              print(raw_bytes[:500].decode("utf-8", errors="replace"))
+              exit(1)
 
-              canvas = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
-              raw_img.thumbnail((512, 512), Image.LANCZOS)
-              offset = ((512 - raw_img.width) // 2, (512 - raw_img.height) // 2)
-              canvas.paste(raw_img, offset, raw_img)
+          canvas = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+          raw_img.thumbnail((512, 512), Image.LANCZOS)
+          offset = ((512 - raw_img.width) // 2, (512 - raw_img.height) // 2)
+          canvas.paste(raw_img, offset, raw_img)
 
-              res_dir = "android/app/src/main/res"
-              anydpi = os.path.join(res_dir, "mipmap-anydpi-v26")
+          res_dir = "android/app/src/main/res"
+          for folder_name in ["mipmap-anydpi-v26", "mipmap-anydpi"]:
+              anydpi = os.path.join(res_dir, folder_name)
               if os.path.exists(anydpi):
                   shutil.rmtree(anydpi)
 
-              densities = {
-                  "mipmap-mdpi": 48,
-                  "mipmap-hdpi": 72,
-                  "mipmap-xhdpi": 96,
-                  "mipmap-xxhdpi": 144,
-                  "mipmap-xxxhdpi": 192,
-              }
+          densities = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
 
-              for folder, size in densities.items():
-                  out_dir = os.path.join(res_dir, folder)
-                  os.makedirs(out_dir, exist_ok=True)
-                  resized = canvas.resize((size, size), Image.LANCZOS)
-                  for name in ["ic_launcher.png", "ic_launcher_round.png"]:
-                      resized.save(os.path.join(out_dir, name), "PNG")
+          for folder, size in densities.items():
+              out_dir = os.path.join(res_dir, folder)
+              os.makedirs(out_dir, exist_ok=True)
+              resized = canvas.resize((size, size), Image.LANCZOS)
+              for name in ["ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"]:
+                  resized.save(os.path.join(out_dir, name), "PNG")
 
-              print(f"Successfully generated Android icons from {icon_src}")
-          except Exception as e:
-              print(f"Warning: icon conversion skipped ({e}), keeping default icon.")
+          print(f"Successfully generated Android icons from {icon_src}")
           EOF
 
       - name: Preserve original system back-button navigation
