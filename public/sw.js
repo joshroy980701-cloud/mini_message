@@ -6,7 +6,6 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(self.clients.claim());
 });
 
-// 處理點擊手機系統通知：喚醒 App 並跳轉到對應聊天室
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
 
@@ -37,20 +36,22 @@ self.addEventListener("notificationclick", (event) => {
   );
 });
 
-// 預留背景 Web Push 接收介面
 self.addEventListener("push", (event) => {
-  if (!event.data) return;
   let payload = {};
-  try {
-    payload = event.data.json();
-  } catch {
-    payload = { title: "Mini Message", body: event.data.text() };
+  if (event.data) {
+    try {
+      payload = event.data.json();
+    } catch {
+      payload = { title: "Mini Message", body: event.data.text() };
+    }
   }
 
   const title = payload.title || "Mini Message";
   const options = {
     body: payload.body || "你有一則新訊息",
     tag: payload.tag || "mini-message-push",
+    icon: "/api/icon?size=192",
+    badge: "/api/icon?size=192",
     renotify: true,
     vibrate: [200, 100, 200],
     data: {
