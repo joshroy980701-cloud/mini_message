@@ -89,8 +89,6 @@ interface HomeSnapshotCache {
 type CategoryFilter = "all" | "online" | "unread";
 
 const HOME_CACHE_PREFIX = "mini_msg_home_cache_v1_";
-const MESSAGE_PREVIEW_COLUMNS =
-  "id, sender_id, receiver_id, content, file_url, file_type, file_name, read_at, is_unsent, deleted_by, created_at";
 
 const LANGUAGE_OPTIONS: { code: AppLanguage; label: string }[] = [
   { code: "zh-TW", label: "繁體中文" },
@@ -240,7 +238,6 @@ export default function Home() {
   const [installPrompt, setInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
 
-  // 分類與月份篩選列狀態（切換時觸發卡片瀑布流進場）
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("all");
   const [selectedMonth, setSelectedMonth] = useState<string>("all");
 
@@ -588,15 +585,15 @@ export default function Home() {
       const [{ data: rows }, { data: recentMsgs }] = await Promise.all([
         supabase
           .from("friendships")
-          .select("id, requester_id, addressee_id, status, created_at")
+          .select("*")
           .or(`requester_id.eq.${userId},addressee_id.eq.${userId}`)
           .order("created_at", { ascending: false }),
         supabase
           .from("messages")
-          .select(MESSAGE_PREVIEW_COLUMNS)
+          .select("*")
           .or(`sender_id.eq.${userId},receiver_id.eq.${userId}`)
           .order("created_at", { ascending: false })
-          .limit(150),
+          .limit(120),
       ]);
 
       const list = (rows as Friendship[]) || [];
@@ -622,7 +619,7 @@ export default function Home() {
       if (allIds.length > 0) {
         const { data: profileRows } = await supabase
           .from("profiles")
-          .select("id, username, avatar_url, updated_at")
+          .select("id, username, avatar_url")
           .in("id", allIds);
 
         ((profileRows as Profile[]) || []).forEach((p) => {
@@ -710,9 +707,9 @@ export default function Home() {
         return;
       }
       activeLoadingUidRef.current = user.id;
+      setAuthError("");
 
       try {
-        // 先讀取本機快取並瞬時渲染，消除網路等待的白屏／骨架屏延遲
         const cached = readHomeSnapshot(user.id);
         if (cached?.user) {
           setCurrentUser(cached.user);
@@ -726,7 +723,7 @@ export default function Home() {
 
         const { data: existing, error: selectError } = await supabase
           .from("profiles")
-          .select("id, username, avatar_url, updated_at")
+          .select("id, username, avatar_url")
           .eq("id", user.id)
           .maybeSingle();
 
@@ -751,7 +748,7 @@ export default function Home() {
           const { data: created, error: createError } = await supabase
             .from("profiles")
             .insert({ id: user.id, username: fallbackName } as never)
-            .select("id, username, avatar_url, updated_at")
+            .select("id, username, avatar_url")
             .single();
 
           if (createError) {
@@ -1213,7 +1210,6 @@ export default function Home() {
     }
   }, [totalBadgeCount]);
 
-  // 動態萃取對話月份篩選膠囊清單
   const availableMonths = useMemo(() => {
     const set = new Set<string>();
     Object.values(lastMessageByFriend).forEach((m) => {
@@ -1687,7 +1683,6 @@ export default function Home() {
 
   return (
     <main className="relative box-border flex h-[100dvh] w-full max-w-[100vw] overflow-hidden bg-[#07060a] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
-      {/* 螢幕上方懸浮雙層高光 Toast 通知膠囊 */}
       {inAppBanner && (
         <div className="jp-toast-capsule fixed left-1/2 top-4 z-50 w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2">
           <div
@@ -1751,10 +1746,8 @@ export default function Home() {
             selectedUser ? "hidden md:flex" : "flex"
           }`}
         >
-          {/* 日系莓果柔光環境背景 */}
           <div className="pointer-events-none absolute inset-x-0 top-0 h-44 bg-[radial-gradient(ellipse_at_top,rgba(219,39,119,0.16),transparent_72%)]" />
 
-          {/* 懸浮雙層高光導覽列 */}
           <div className="jp-glass-nav relative z-10 px-3.5 py-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2.5">
@@ -1908,7 +1901,6 @@ export default function Home() {
             </div>
           )}
 
-          {/* 搜尋輸入膠囊 */}
           <div className="px-3 pt-2.5">
             <div className="jp-glass-pill relative flex items-center rounded-full">
               <Search className="pointer-events-none absolute left-3.5 h-4 w-4 text-[#9d95ae]" />
@@ -1931,7 +1923,6 @@ export default function Home() {
             </div>
           </div>
 
-          {/* 分類與月份雙層高光篩選列（切換時觸發下方卡片瀑布流進場） */}
           {!searchQuery.trim() && (
             <div className="flex items-center gap-2 overflow-x-auto px-3 py-2.5">
               {(
