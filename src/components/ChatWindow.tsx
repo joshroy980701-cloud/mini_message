@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -34,7 +35,11 @@ import { AppSettings, playSendChime } from "@/lib/settings";
 import { saveExistingGifToAccount } from "@/lib/userStickers";
 import { Message, Profile } from "@/types/chat";
 import Avatar from "@/components/Avatar";
-import StickerGifPicker from "@/components/StickerGifPicker";
+
+const StickerGifPicker = dynamic(
+  () => import("@/components/StickerGifPicker"),
+  { ssr: false }
+);
 
 type ReactionMap = Record<string, string[]>;
 
@@ -65,6 +70,43 @@ interface ConfettiParticle {
 
 const IG_PRIMARY_REACTIONS = ["❤️", "😂", "😮", "😢", "😡", "👍"];
 const IG_EXTRA_REACTIONS = ["🔥", "🎉", "🥳", "😍", "🙏", "👌", "💯", "😭"];
+const CHAT_CACHE_PREFIX = "mini_msg_room_v1_";
+const CHAT_MESSAGE_COLUMNS =
+  "id, sender_id, receiver_id, content, file_url, file_type, file_name, read_at, is_unsent, deleted_by, reply_to_id, reactions, created_at";
+
+const roomMemoryCache = new Map<string, ChatMessage[]>();
+
+function readRoomCache(roomKey: string): ChatMessage[] | null {
+  const mem = roomMemoryCache.get(roomKey);
+  if (mem) return mem;
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(`${CHAT_CACHE_PREFIX}${roomKey}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as ChatMessage[];
+    if (Array.isArray(parsed)) {
+      roomMemoryCache.set(roomKey, parsed);
+      return parsed;
+    }
+  } catch {
+    // 忽略儲存限制
+  }
+  return null;
+}
+
+function writeRoomCache(roomKey: string, list: ChatMessage[]) {
+  const trimmed = list.slice(-80);
+  roomMemoryCache.set(roomKey, trimmed);
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(
+      `${CHAT_CACHE_PREFIX}${roomKey}`,
+      JSON.stringify(trimmed)
+    );
+  } catch {
+    // 忽略儲存限制
+  }
+}
 
 const NO_SELECT_STYLE: React.CSSProperties = {
   userSelect: "none",
@@ -219,13 +261,22 @@ export default function ChatWindow({
   onMessagesRead,
   onMessageSent,
 }: ChatWindowProps) {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [loading, setLoading] = useState(true);
+  const roomKey = useMemo(
+    () => [currentUser.id, receiver.id].sort().join("_"),
+    [currentUser.id, receiver.id]
+  );
+
+  const [messages, setMessages] = useState<ChatMessage[]>(
+    () => readRoomCache(roomKey) || []
+  );
+  const [loading, setLoading] = useState<boolean>(
+    () => !readRoomCache(roomKey)
+  );
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [showPicker, setShowPicker] = useState(false);
-  const [savedGifUrls, setSavedGifUrls] = useState<Record<string, boolean>>({});
+  const [, setSavedGifUrls] = useState<Record<string, boolean>>({});
   const [isReceiverTyping, setIsReceiverTyping] = useState(false);
 
   // 對話內關鍵字與月份篩選列
@@ -292,9 +343,7 @@ export default function ChatWindow({
 
   const safeReceiverName = receiver?.username || "好友";
   const safeCurrentUserName = currentUser?.username || "我";
-  const pinStorageKey = `mini_msg_pin_${[currentUser.id, receiver.id]
-    .sort()
-    .join("_")}`;
+  const pinStorageKey = `mini_msg_pin_${roomKey}`;
 
   const fontSizeClass =
     settings?.fontSize === "sm"
@@ -307,7 +356,7 @@ export default function ChatWindow({
     setToastText(msg);
     setTimeout(() => {
       setToastText((prev) => (prev === msg ? null : prev));
-    }, 2400);
+    }, 2200);
   };
 
   useEffect(() => {
@@ -339,9 +388,11 @@ export default function ChatWindow({
     }
   }, [pinStorageKey]);
 
-  const scrollToBottom = useCallback(() => {
+  const scrollToBottom = useCallback((instant = false) => {
     requestAnimationFrame(() => {
-      bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+      bottomRef.current?.scrollIntoView({
+        behavior: instant ? "auto" : "smooth",
+      });
     });
   }, []);
 
@@ -358,24 +409,44 @@ export default function ChatWindow({
   }, [currentUser.id, receiver.id, onMessagesRead]);
 
   const loadMessages = useCallback(async () => {
-    setLoading(true);
-    const { data } = await supabase
-      .from("messages")
-      .select("*")
-      .or(
-        `and(sender_id.eq.${currentUser.id},receiver_id.eq.${receiver.id}),and(sender_id.eq.${receiver.id},receiver_id.eq.${currentUser.id})`
-      )
-      .order("created_at", { ascending: true })
-      .limit(200);
+    const cached = readRoomCache(roomKey);
+    if (cached) {
+      setMessages(cached);
+      setLoading(false);
+      scrollToBottom(true);
+    } else {
+      setLoading(true);
+    }
 
-    const list = ((data as ChatMessage[]) || []).filter(
-      (m) => !m.is_unsent && !isDeletedForUser(m.deleted_by, currentUser.id)
-    );
+    const [{ data }] = await Promise.all([
+      supabase
+        .from("messages")
+        .select(CHAT_MESSAGE_COLUMNS)
+        .or(
+          `and(sender_id.eq.${currentUser.id},receiver_id.eq.${receiver.id}),and(sender_id.eq.${receiver.id},receiver_id.eq.${currentUser.id})`
+        )
+        .order("created_at", { ascending: false })
+        .limit(80),
+      markIncomingAsRead(),
+    ]);
+
+    const list = ((data as ChatMessage[]) || [])
+      .reverse()
+      .filter(
+        (m) => !m.is_unsent && !isDeletedForUser(m.deleted_by, currentUser.id)
+      );
+
     setMessages(list);
+    writeRoomCache(roomKey, list);
     setLoading(false);
-    scrollToBottom();
-    await markIncomingAsRead();
-  }, [currentUser.id, receiver.id, scrollToBottom, markIncomingAsRead]);
+    scrollToBottom(!cached);
+  }, [
+    roomKey,
+    currentUser.id,
+    receiver.id,
+    scrollToBottom,
+    markIncomingAsRead,
+  ]);
 
   useEffect(() => {
     loadMessages();
@@ -431,9 +502,13 @@ export default function ChatWindow({
             setIsReceiverTyping(false);
           }
 
-          setMessages((prev) =>
-            prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]
-          );
+          setMessages((prev) => {
+            const next = prev.some((m) => m.id === msg.id)
+              ? prev
+              : [...prev, msg];
+            writeRoomCache(roomKey, next);
+            return next;
+          });
           scrollToBottom();
 
           if (msg.sender_id === receiver.id) {
@@ -454,16 +529,22 @@ export default function ChatWindow({
             updated.is_unsent ||
             isDeletedForUser(updated.deleted_by, currentUser.id)
           ) {
-            setMessages((prev) => prev.filter((m) => m.id !== updated.id));
+            setMessages((prev) => {
+              const next = prev.filter((m) => m.id !== updated.id);
+              writeRoomCache(roomKey, next);
+              return next;
+            });
             setPinnedMsgId((prev) => (prev === updated.id ? null : prev));
             setContextMenuMsg((prev) =>
               prev?.id === updated.id ? null : prev
             );
             return;
           }
-          setMessages((prev) =>
-            prev.map((m) => (m.id === updated.id ? updated : m))
-          );
+          setMessages((prev) => {
+            const next = prev.map((m) => (m.id === updated.id ? updated : m));
+            writeRoomCache(roomKey, next);
+            return next;
+          });
         }
       )
       .subscribe();
@@ -474,7 +555,13 @@ export default function ChatWindow({
       supabase.removeChannel(chatRoomChannel);
       supabase.removeChannel(msgChannel);
     };
-  }, [currentUser.id, receiver.id, scrollToBottom, markIncomingAsRead]);
+  }, [
+    roomKey,
+    currentUser.id,
+    receiver.id,
+    scrollToBottom,
+    markIncomingAsRead,
+  ]);
 
   const emitTypingStatus = (isTyping: boolean) => {
     const now = Date.now();
@@ -544,9 +631,13 @@ export default function ChatWindow({
     }
 
     setLocalReactions((prev) => ({ ...prev, [msg.id]: nextMap }));
-    setMessages((prev) =>
-      prev.map((m) => (m.id === msg.id ? { ...m, reactions: nextMap } : m))
-    );
+    setMessages((prev) => {
+      const next = prev.map((m) =>
+        m.id === msg.id ? { ...m, reactions: nextMap } : m
+      );
+      writeRoomCache(roomKey, next);
+      return next;
+    });
 
     await supabase
       .from("messages")
@@ -613,7 +704,7 @@ export default function ChatWindow({
     let { data, error } = await supabase
       .from("messages")
       .insert(insertPayload as never)
-      .select()
+      .select(CHAT_MESSAGE_COLUMNS)
       .single();
 
     if (error && payload.reply_to_id) {
@@ -627,7 +718,7 @@ export default function ChatWindow({
             ? `${quoteText}${baseRow.content}`
             : baseRow.content,
         } as never)
-        .select()
+        .select(CHAT_MESSAGE_COLUMNS)
         .single();
       data = fallbackRes.data;
       error = fallbackRes.error;
@@ -636,9 +727,13 @@ export default function ChatWindow({
     if (!error && data) {
       const sent = data as ChatMessage;
       if (targetReceiverId === receiver.id) {
-        setMessages((prev) =>
-          prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]
-        );
+        setMessages((prev) => {
+          const next = prev.some((m) => m.id === sent.id)
+            ? prev
+            : [...prev, sent];
+          writeRoomCache(roomKey, next);
+          return next;
+        });
         scrollToBottom();
       }
       if (settings?.sendSoundEnabled) {
@@ -896,7 +991,11 @@ export default function ChatWindow({
     setContextMenuMsg(null);
     if (msg.sender_id !== currentUser.id) return;
 
-    setMessages((prev) => prev.filter((m) => m.id !== msg.id));
+    setMessages((prev) => {
+      const next = prev.filter((m) => m.id !== msg.id);
+      writeRoomCache(roomKey, next);
+      return next;
+    });
     if (pinnedMsgId === msg.id) {
       setPinnedMsgId(null);
       try {
@@ -921,7 +1020,11 @@ export default function ChatWindow({
     setContextMenuMsg(null);
     const existingDeleted = Array.isArray(msg.deleted_by) ? msg.deleted_by : [];
     const nextDeleted = Array.from(new Set([...existingDeleted, currentUser.id]));
-    setMessages((prev) => prev.filter((m) => m.id !== msg.id));
+    setMessages((prev) => {
+      const next = prev.filter((m) => m.id !== msg.id);
+      writeRoomCache(roomKey, next);
+      return next;
+    });
     await supabase
       .from("messages")
       .update({ deleted_by: nextDeleted } as never)
@@ -1075,6 +1178,15 @@ export default function ChatWindow({
     [messages, currentUser.id]
   );
 
+  // O(1) 回覆訊息查詢索引表
+  const messageByIdMap = useMemo(() => {
+    const map = new Map<string, ChatMessage>();
+    for (const m of visibleMessages) {
+      map.set(m.id, m);
+    }
+    return map;
+  }, [visibleMessages]);
+
   // 萃取聊天室月份篩選膠囊清單
   const availableChatMonths = useMemo(() => {
     const set = new Set<string>();
@@ -1086,7 +1198,7 @@ export default function ChatWindow({
   }, [visibleMessages]);
 
   const pinnedMessage = pinnedMsgId
-    ? visibleMessages.find((m) => m.id === pinnedMsgId) || null
+    ? messageByIdMap.get(pinnedMsgId) || null
     : null;
 
   const displayedMessages = useMemo(() => {
@@ -1104,9 +1216,14 @@ export default function ChatWindow({
     });
   }, [visibleMessages, selectedChatMonth, inChatQuery]);
 
-  const lastMyMessageId = [...visibleMessages]
-    .reverse()
-    .find((m) => m.sender_id === currentUser.id)?.id;
+  const lastMyMessageId = useMemo(() => {
+    for (let i = visibleMessages.length - 1; i >= 0; i--) {
+      if (visibleMessages[i].sender_id === currentUser.id) {
+        return visibleMessages[i].id;
+      }
+    }
+    return undefined;
+  }, [visibleMessages, currentUser.id]);
 
   const chatWaterfallKey = `${receiver.id}-${selectedChatMonth}-${inChatQuery.trim()}`;
 
@@ -1115,7 +1232,7 @@ export default function ChatWindow({
       style={NO_SELECT_STYLE}
       className="relative flex h-full w-full select-none flex-col overflow-hidden bg-[#07060a] text-white"
     >
-      {/* 日系莓果與暮紫環境景深光暈（讓毛玻璃與氣泡呈現真實透光層次） */}
+      {/* 日系莓果與暮紫環境景深光暈 */}
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,rgba(219,39,119,0.15),transparent_58%),radial-gradient(ellipse_at_bottom_right,rgba(147,51,234,0.13),transparent_62%)]" />
 
       <style jsx>{`
@@ -1152,7 +1269,7 @@ export default function ChatWindow({
 
       {/* 螢幕上方懸浮雙層高光 Toast 提示膠囊 */}
       {(toastText || forwardedToast) && (
-        <div className="jp-toast-capsule jp-glass-card pointer-events-none fixed left-1/2 top-4 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold text-white">
+        <div className="jp-toast-capsule jp-glass-modal pointer-events-none fixed left-1/2 top-4 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold text-white">
           <Sparkles className="h-3.5 w-3.5 text-[#f472b6]" />
           <span className="jp-title-nowrap">{toastText || forwardedToast}</span>
         </div>
@@ -1237,7 +1354,7 @@ export default function ChatWindow({
 
       {/* 對話內搜尋與月份雙層高光篩選列 */}
       {showInChatSearch && (
-        <div className="relative z-10 space-y-2.5 border-b border-white/[0.08] bg-[#120f1a]/88 px-3.5 py-2.5 backdrop-blur-2xl">
+        <div className="relative z-10 space-y-2.5 border-b border-white/[0.08] bg-[#120f1a]/92 px-3.5 py-2.5">
           <div className="flex items-center gap-2">
             <div className="jp-glass-pill flex flex-1 items-center gap-2 rounded-full px-3 py-1.5">
               <Search className="h-3.5 w-3.5 shrink-0 text-[#9d95ae]" />
@@ -1316,7 +1433,7 @@ export default function ChatWindow({
       {pinnedMessage && (
         <div
           onClick={() => scrollToMessageById(pinnedMessage.id)}
-          className="jp-spring relative z-10 flex cursor-pointer items-center justify-between gap-2 border-b border-white/[0.08] bg-[#161221]/85 px-4 py-2 backdrop-blur-2xl"
+          className="jp-spring relative z-10 flex cursor-pointer items-center justify-between gap-2 border-b border-white/[0.08] bg-[#161221]/92 px-4 py-2"
         >
           <div className="flex min-w-0 items-center gap-2.5">
             <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-pink-500/20">
@@ -1389,21 +1506,20 @@ export default function ChatWindow({
                 : [];
 
               const repliedMsg = msg.reply_to_id
-                ? visibleMessages.find((m) => m.id === msg.reply_to_id) || null
+                ? messageByIdMap.get(msg.reply_to_id) || null
                 : null;
 
               const reactionEntries = Object.entries(getMessageReactions(msg));
               const currentOffset = swipingMsgId === msg.id ? swipeOffset : 0;
 
-              // 計算底部最新 12 則訊息的階梯瀑布流延遲，確保進場滑順無延遲感
-              const tailStart = Math.max(0, displayedMessages.length - 12);
+              const tailStart = Math.max(0, displayedMessages.length - 8);
               const staggerIdx = Math.max(0, idx - tailStart);
 
               return (
                 <div
                   key={msg.id}
                   style={{ "--stagger-index": staggerIdx } as React.CSSProperties}
-                  className="jp-waterfall-item space-y-1.5"
+                  className="jp-waterfall-item jp-msg-row space-y-1.5"
                 >
                   {showCenterTimestamp && (
                     <div className="flex justify-center py-2.5">
@@ -1528,6 +1644,7 @@ export default function ChatWindow({
                                     src={imgUrl}
                                     alt={`相片 ${gIdx + 1}`}
                                     loading="lazy"
+                                    decoding="async"
                                     className="h-full w-full object-cover"
                                   />
                                 </button>
@@ -1538,6 +1655,8 @@ export default function ChatWindow({
                               <img
                                 src={msg.file_url}
                                 alt={msg.file_name || "貼圖"}
+                                loading="lazy"
+                                decoding="async"
                                 className="h-28 w-28 rounded-2xl object-contain drop-shadow-[0_8px_18px_rgba(0,0,0,0.45)] sm:h-32 sm:w-32"
                               />
                             </div>
@@ -1557,6 +1676,8 @@ export default function ChatWindow({
                               <img
                                 src={msg.file_url}
                                 alt={msg.file_name || "圖片"}
+                                loading="lazy"
+                                decoding="async"
                                 className="max-h-64 max-w-full rounded-[18px] object-contain"
                               />
                             </button>
@@ -1667,7 +1788,7 @@ export default function ChatWindow({
 
       {/* 正在回覆雙層高光提示條 */}
       {replyingTo && (
-        <div className="relative z-10 flex items-center justify-between gap-2 border-t border-white/[0.08] bg-[#14101c]/90 px-4 py-2 backdrop-blur-2xl">
+        <div className="relative z-10 flex items-center justify-between gap-2 border-t border-white/[0.08] bg-[#14101c]/95 px-4 py-2">
           <div className="min-w-0 flex-1">
             <p className="text-[11px] font-medium text-[#b4adc2]">
               正在回覆{" "}
@@ -1906,7 +2027,7 @@ export default function ChatWindow({
             onClick={(e) => e.stopPropagation()}
             className="flex w-full max-w-sm flex-col items-center select-none"
           >
-            <div className="jp-glass-card w-full rounded-[28px] px-3 py-2.5">
+            <div className="jp-glass-modal w-full rounded-[28px] px-3 py-2.5">
               <p className="mb-1.5 text-center text-[11px] font-medium text-[#b4adc2]">
                 按住可發射心情拉炮
               </p>
@@ -2001,7 +2122,7 @@ export default function ChatWindow({
 
             <div
               style={NO_SELECT_STYLE}
-              className="jp-glass-card w-60 self-end divide-y divide-white/[0.07] overflow-hidden rounded-2xl select-none"
+              className="jp-glass-modal w-60 self-end divide-y divide-white/[0.07] overflow-hidden rounded-2xl select-none"
             >
               <button
                 type="button"
@@ -2178,7 +2299,7 @@ export default function ChatWindow({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="jp-glass-card w-full max-w-md rounded-3xl p-5"
+            className="jp-glass-modal w-full max-w-md rounded-3xl p-5"
           >
             <div className="mb-2 flex items-center justify-between">
               <div>
@@ -2267,7 +2388,7 @@ export default function ChatWindow({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="jp-glass-card w-full max-w-sm rounded-3xl p-4"
+            className="jp-glass-modal w-full max-w-sm rounded-3xl p-4"
           >
             <div className="mb-3 flex items-center justify-between">
               <h3 className="jp-title-nowrap text-base font-bold text-white">
