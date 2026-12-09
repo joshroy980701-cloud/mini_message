@@ -16,6 +16,18 @@ export interface SystemNotificationPayload {
   icon?: string;
 }
 
+function getSafeNotificationApi(): typeof Notification | null {
+  if (typeof window === "undefined") return null;
+  try {
+    if ("Notification" in window && typeof window.Notification !== "undefined") {
+      return window.Notification;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 function urlBase64ToUint8Array(base64String: string): Uint8Array {
   const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
   const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
@@ -41,11 +53,13 @@ export async function registerNotificationSW(): Promise<ServiceWorkerRegistratio
 export async function syncBackgroundPushSubscription(
   userId: string
 ): Promise<boolean> {
+  const NotifApi = getSafeNotificationApi();
   if (
     typeof window === "undefined" ||
+    !NotifApi ||
     !("serviceWorker" in navigator) ||
     !("PushManager" in window) ||
-    Notification.permission !== "granted"
+    NotifApi.permission !== "granted"
   ) {
     return false;
   }
@@ -112,19 +126,29 @@ export function getMobileNotificationStatus(): MobileNotificationStatus {
     /iPad|iPhone|iPod/.test(ua) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
-  const isStandalone =
-    window.matchMedia("(display-mode: standalone)").matches ||
-    Boolean(
-      (window.navigator as Navigator & { standalone?: boolean }).standalone
-    );
+  let isStandalone = false;
+  try {
+    isStandalone =
+      Boolean(window.matchMedia?.("(display-mode: standalone)")?.matches) ||
+      Boolean(
+        (window.navigator as Navigator & { standalone?: boolean }).standalone
+      );
+  } catch {
+    isStandalone = false;
+  }
 
-  const supported = "Notification" in window;
-  const permission: NotificationPermission | "unsupported" = supported
-    ? Notification.permission
-    : "unsupported";
+  const NotifApi = getSafeNotificationApi();
+  let permission: NotificationPermission | "unsupported" = "unsupported";
+  if (NotifApi) {
+    try {
+      permission = NotifApi.permission;
+    } catch {
+      permission = "unsupported";
+    }
+  }
 
   return {
-    supported,
+    supported: Boolean(NotifApi),
     permission,
     isIOS,
     isStandalone,
@@ -135,31 +159,37 @@ export function getMobileNotificationStatus(): MobileNotificationStatus {
 export async function requestMobileNotificationPermission(
   userId?: string
 ): Promise<NotificationPermission | "unsupported"> {
-  if (typeof window === "undefined" || !("Notification" in window)) {
+  const NotifApi = getSafeNotificationApi();
+  if (!NotifApi) {
     return "unsupported";
   }
 
   await registerNotificationSW();
 
   try {
-    const result = await Notification.requestPermission();
+    const result = await NotifApi.requestPermission();
     if (result === "granted" && userId) {
       await syncBackgroundPushSubscription(userId);
     }
     return result;
   } catch {
-    return Notification.permission;
+    return NotifApi.permission;
   }
 }
 
 export async function sendMobileSystemNotification(
   payload: SystemNotificationPayload
 ): Promise<boolean> {
-  if (typeof window === "undefined" || !("Notification" in window)) {
+  const NotifApi = getSafeNotificationApi();
+  if (!NotifApi) {
     return false;
   }
 
-  if (Notification.permission !== "granted") {
+  try {
+    if (NotifApi.permission !== "granted") {
+      return false;
+    }
+  } catch {
     return false;
   }
 
@@ -194,7 +224,7 @@ export async function sendMobileSystemNotification(
   }
 
   try {
-    const fallbackNotif = new Notification(payload.title, options);
+    const fallbackNotif = new NotifApi(payload.title, options);
     fallbackNotif.onclick = () => {
       window.focus();
       fallbackNotif.close();
