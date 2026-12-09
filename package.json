@@ -8,7 +8,12 @@
     "start": "next start"
   },
   "dependencies": {
+    "@capacitor/android": "latest",
+    "@capacitor/cli": "latest",
+    "@capacitor/core": "latest",
+    "@capacitor/push-notifications": "latest",
     "@supabase/supabase-js": "^2.0.0",
+    "firebase-admin": "latest",
     "lucide-react": "latest",
     "next": "^14.2.0",
     "react": "^18.2.0",
