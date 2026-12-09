@@ -115,7 +115,6 @@ export default function ChatWindow({
   const [isReceiverOnline, setIsReceiverOnline] = useState(false);
   const [isReceiverTyping, setIsReceiverTyping] = useState(false);
 
-  // 雙擊愛心動畫與本地備援狀態
   const [heartBurstMsgId, setHeartBurstMsgId] = useState<string | null>(null);
   const [localReactions, setLocalReactions] = useState<
     Record<string, ReactionMap>
@@ -124,13 +123,11 @@ export default function ChatWindow({
   const lastTapRef = useRef<{ id: string; time: number } | null>(null);
   const singleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // 全螢幕相片燈箱預覽（支援多圖切換與下載）
   const [lightbox, setLightbox] = useState<{
     urls: string[];
     index: number;
   } | null>(null);
 
-  // 左滑回覆狀態
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
   const [swipingMsgId, setSwipingMsgId] = useState<string | null>(null);
   const [swipeOffset, setSwipeOffset] = useState(0);
@@ -141,7 +138,6 @@ export default function ChatWindow({
     moved: boolean;
   } | null>(null);
 
-  // 長按對話操作列表狀態
   const [contextMenuMsg, setContextMenuMsg] = useState<ChatMessage | null>(
     null
   );
@@ -174,7 +170,7 @@ export default function ChatWindow({
     const now = new Date().toISOString();
     await supabase
       .from("messages")
-      .update({ read_at: now })
+      .update({ read_at: now } as never)
       .eq("sender_id", receiver.id)
       .eq("receiver_id", currentUser.id)
       .is("read_at", null);
@@ -206,7 +202,6 @@ export default function ChatWindow({
     loadMessages();
   }, [loadMessages]);
 
-  // 即時線上狀態（Presence）、打字中廣播與訊息／愛心反應同步
   useEffect(() => {
     const presenceChannel = supabase.channel("global-online-presence", {
       config: { presence: { key: currentUser.id } },
@@ -330,7 +325,6 @@ export default function ChatWindow({
     return normalizeReactions(msg.reactions);
   };
 
-  // 切換訊息氣泡上的表情反應（支援雙擊愛心與長按快捷表情）
   const handleToggleReaction = async (
     msg: ChatMessage,
     emoji: string,
@@ -358,20 +352,17 @@ export default function ChatWindow({
       delete nextMap[emoji];
     }
 
-    // 立即更新畫面反應徽章
     setLocalReactions((prev) => ({ ...prev, [msg.id]: nextMap }));
     setMessages((prev) =>
       prev.map((m) => (m.id === msg.id ? { ...m, reactions: nextMap } : m))
     );
 
-    // 同步寫入 Supabase 資料庫讓對方即時看到愛心
     await supabase
       .from("messages")
-      .update({ reactions: nextMap })
+      .update({ reactions: nextMap } as never)
       .eq("id", msg.id);
   };
 
-  // 雙擊訊息氣泡觸發大愛心動畫＋按愛心
   const handleDoubleTapHeart = async (msg: ChatMessage) => {
     if (msg.is_unsent) return;
 
@@ -412,13 +403,13 @@ export default function ChatWindow({
       file_name: payload.file_name ?? null,
     };
 
+    const insertPayload = payload.reply_to_id
+      ? { ...baseRow, reply_to_id: payload.reply_to_id }
+      : baseRow;
+
     let { data, error } = await supabase
       .from("messages")
-      .insert(
-        payload.reply_to_id
-          ? { ...baseRow, reply_to_id: payload.reply_to_id }
-          : baseRow
-      )
+      .insert(insertPayload as never)
       .select()
       .single();
 
@@ -432,7 +423,7 @@ export default function ChatWindow({
           content: baseRow.content
             ? `${quoteText}${baseRow.content}`
             : baseRow.content,
-        })
+        } as never)
         .select()
         .single();
       data = fallbackRes.data;
@@ -478,7 +469,6 @@ export default function ChatWindow({
     setSending(false);
   };
 
-  // 輸入框空白時點擊右側愛心按鈕直接傳送大愛心（IG 經典快捷愛心）
   const handleSendQuickHeart = async () => {
     if (sending) return;
     const replyId = replyingTo?.id || null;
@@ -510,7 +500,6 @@ export default function ChatWindow({
     });
   };
 
-  // 支援一次選取並上傳多張相片（單張直接送出，多張自動打包為 image/gallery 相簿）
   const handleMediaFileUpload = async (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
@@ -614,7 +603,7 @@ export default function ChatWindow({
         content: null,
         file_url: null,
         reactions: {},
-      })
+      } as never)
       .eq("id", msg.id);
   };
 
@@ -626,7 +615,7 @@ export default function ChatWindow({
     setMessages((prev) => prev.filter((m) => m.id !== msg.id));
     await supabase
       .from("messages")
-      .update({ deleted_by: nextDeleted })
+      .update({ deleted_by: nextDeleted } as never)
       .eq("id", msg.id);
   };
 
@@ -647,7 +636,6 @@ export default function ChatWindow({
     }
   };
 
-  // 避免雙擊相片按愛心時誤觸單擊放大燈箱
   const handleImageClickWithDoubleTapGuard = (
     msg: ChatMessage,
     urls: string[],
@@ -673,7 +661,6 @@ export default function ChatWindow({
     }, 260);
   };
 
-  // 手勢處理：雙擊愛心 + 左滑回覆 + 長按開啟對話選單
   const clearLongPress = () => {
     if (longPressTimerRef.current) {
       clearTimeout(longPressTimerRef.current);
@@ -773,14 +760,12 @@ export default function ChatWindow({
 
   return (
     <div className="relative flex h-full w-full flex-col bg-[#0c0c0f]">
-      {/* 複製成功提示 */}
       {copiedToast && (
         <div className="pointer-events-none absolute left-1/2 top-16 z-40 -translate-x-1/2 rounded-full border border-zinc-700 bg-zinc-900/95 px-3.5 py-1 text-xs font-medium text-zinc-100 shadow-lg">
           已複製訊息文字
         </div>
       )}
 
-      {/* 頂部聊天對象標題列（含即時線上狀態與輸入狀態） */}
       <header className="flex items-center justify-between border-b border-zinc-800/80 bg-[#111114] px-3.5 py-3">
         <div className="flex min-w-0 items-center gap-3">
           <button
@@ -825,7 +810,6 @@ export default function ChatWindow({
         </div>
       </header>
 
-      {/* 訊息列表區（支援雙擊愛心、表情徽章、多張相片網格、左滑回覆與長按選單） */}
       <div className="flex-1 space-y-2.5 overflow-x-hidden overflow-y-auto px-3.5 py-4">
         {loading ? (
           <div className="flex h-full items-center justify-center">
@@ -895,7 +879,6 @@ export default function ChatWindow({
                 }}
                 className="relative select-none transition-shadow"
               >
-                {/* 左滑時在右側顯示回覆圖示指示器 */}
                 {currentOffset < -12 && (
                   <div
                     style={{
@@ -937,7 +920,6 @@ export default function ChatWindow({
                       isMine ? "items-end" : "items-start"
                     }`}
                   >
-                    {/* 被回覆的原始訊息引用區塊 */}
                     {msg.reply_to_id && (
                       <button
                         type="button"
@@ -959,7 +941,6 @@ export default function ChatWindow({
                       </button>
                     )}
 
-                    {/* 氣泡外層容器（承載雙擊愛心爆發動畫） */}
                     <div className="relative">
                       {heartBurstMsgId === msg.id && (
                         <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
@@ -968,7 +949,6 @@ export default function ChatWindow({
                         </div>
                       )}
 
-                      {/* 1. 多張相片相簿網格渲染 */}
                       {isGallery && galleryUrls.length > 0 ? (
                         <div
                           className={`grid gap-1.5 overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/90 p-1.5 ${
@@ -1000,7 +980,6 @@ export default function ChatWindow({
                           ))}
                         </div>
                       ) : isSticker && msg.file_url ? (
-                        /* 2. 貼圖、大愛心與自訂 GIF 無白邊渲染 */
                         <div className="relative">
                           <img
                             src={msg.file_url}
@@ -1009,7 +988,6 @@ export default function ChatWindow({
                           />
                         </div>
                       ) : msg.file_url && msg.file_type?.startsWith("image/") ? (
-                        /* 3. 單張相片或線上 GIF 渲染（點擊可放大與下載，雙擊按愛心） */
                         <button
                           type="button"
                           onClick={() =>
@@ -1028,7 +1006,6 @@ export default function ChatWindow({
                           />
                         </button>
                       ) : (
-                        /* 4. 純文字訊息氣泡 */
                         <div
                           className={`rounded-2xl px-3.5 py-2 leading-relaxed break-words ${fontSizeClass} ${
                             isMine
@@ -1041,7 +1018,6 @@ export default function ChatWindow({
                       )}
                     </div>
 
-                    {/* IG 風格氣泡底部表情反應徽章列 */}
                     {reactionEntries.length > 0 && (
                       <div
                         className={`-mt-1.5 z-10 flex flex-wrap items-center gap-1 ${
@@ -1073,7 +1049,6 @@ export default function ChatWindow({
                       </div>
                     )}
 
-                    {/* 時間、已讀狀態與快捷操作 */}
                     <div className="mt-1 flex items-center gap-2 px-1 text-[10px] text-zinc-500">
                       <span>
                         {new Date(msg.created_at).toLocaleTimeString([], {
@@ -1128,7 +1103,6 @@ export default function ChatWindow({
           })
         )}
 
-        {/* 對方正在輸入中動態氣泡 */}
         {isReceiverTyping && (
           <div className="flex items-center gap-2">
             <Avatar
@@ -1147,7 +1121,6 @@ export default function ChatWindow({
         <div ref={bottomRef} />
       </div>
 
-      {/* 左滑／長按觸發的「正在回覆」預覽橫幅 */}
       {replyingTo && (
         <div className="flex items-center justify-between gap-2 border-t border-indigo-500/30 bg-[#15151c] px-3.5 py-2">
           <div className="min-w-0 flex-1 border-l-2 border-indigo-500 pl-2.5">
@@ -1171,7 +1144,6 @@ export default function ChatWindow({
         </div>
       )}
 
-      {/* 線上 Emoji / 貼圖 / GIF 與帳號永久 GIF 選擇器 */}
       {showPicker && (
         <StickerGifPicker
           currentUserId={currentUser.id}
@@ -1181,7 +1153,6 @@ export default function ChatWindow({
         />
       )}
 
-      {/* 底部輸入列（支援多選相片與輸入框空白時一鍵愛心） */}
       <form
         onSubmit={handleSendText}
         className="flex items-center gap-2 border-t border-zinc-800/80 bg-[#111114] px-3 py-2.5"
@@ -1258,7 +1229,6 @@ export default function ChatWindow({
         )}
       </form>
 
-      {/* 全螢幕相片燈箱預覽（支援多張相片左右切換與下載） */}
       {lightbox && lightbox.urls.length > 0 && (
         <div
           onClick={() => setLightbox(null)}
@@ -1347,7 +1317,6 @@ export default function ChatWindow({
         </div>
       )}
 
-      {/* 長按對話彈出的快捷表情反應列與功能選單列表 */}
       {contextMenuMsg && (
         <div
           onClick={() => setContextMenuMsg(null)}
@@ -1357,7 +1326,6 @@ export default function ChatWindow({
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-xs space-y-2.5"
           >
-            {/* 快捷表情反應列（直接掛載於訊息氣泡上） */}
             <div className="flex items-center justify-between rounded-full border border-zinc-800 bg-[#181820] px-2.5 py-2 shadow-2xl">
               {QUICK_REACTIONS.map((emoji) => {
                 const currentMap = getMessageReactions(contextMenuMsg);
@@ -1383,7 +1351,6 @@ export default function ChatWindow({
               })}
             </div>
 
-            {/* 訊息內容預覽與操作列表 */}
             <div className="overflow-hidden rounded-2xl border border-zinc-800 bg-[#181820] shadow-2xl">
               <div className="border-b border-zinc-800/80 px-4 py-2.5 text-xs text-zinc-400">
                 <p className="truncate">{summarizeMessage(contextMenuMsg)}</p>
