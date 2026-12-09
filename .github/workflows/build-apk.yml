@@ -3,6 +3,9 @@ name: Build Android APK
 on:
   workflow_dispatch:
 
+env:
+  APP_ICON_PATH: "public/icon.svg"
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -29,46 +32,34 @@ jobs:
           mkdir -p public
           npx cap add android
 
-      - name: Preserve original app icon
+      - name: Render icon.svg and generate Android app icons
         run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq librsvg2-bin
+          pip install --quiet pillow
           python3 - << 'EOF'
-          import json, os, shutil, subprocess
+          import os, shutil, subprocess
+          from PIL import Image
 
-          candidates = []
-          for mf in ["public/manifest.json", "public/manifest.webmanifest"]:
-              if os.path.exists(mf):
-                  try:
-                      data = json.load(open(mf, "r", encoding="utf-8"))
-                      icons = sorted(
-                          data.get("icons", []),
-                          key=lambda x: int(str(x.get("sizes", "0")).split("x")[0])
-                          if str(x.get("sizes", "0")).split("x")[0].isdigit()
-                          else 0,
-                          reverse=True,
-                      )
-                      for ic in icons:
-                          src = ic.get("src", "").lstrip("/")
-                          if src:
-                              candidates.append(os.path.join("public", src))
-                  except Exception:
-                      pass
-
-          candidates.extend([
-              "public/icon-512.png",
-              "public/icon-192.png",
-              "public/apple-touch-icon.png",
-              "public/icon.png",
-              "public/logo.png",
-              "src/app/icon.png",
-              "src/app/apple-icon.png",
-          ])
-
-          icon_src = next((p for p in candidates if os.path.exists(p)), None)
-          if not icon_src:
-              print("No custom icon found, keeping default icon.")
+          icon_src = os.environ.get("APP_ICON_PATH", "public/icon.svg").strip()
+          if not os.path.exists(icon_src):
+              print(f"Icon not found at {icon_src}, keeping default icon.")
               exit(0)
 
-          print(f"Using original icon: {icon_src}")
+          base_png = "/tmp/icon_512.png"
+          if icon_src.lower().endswith(".svg"):
+              subprocess.run(
+                  ["rsvg-convert", "-w", "512", "-h", "512", icon_src, "-o", base_png],
+                  check=True,
+              )
+          else:
+              shutil.copyfile(icon_src, base_png)
+
+          raw_img = Image.open(base_png).convert("RGBA")
+          canvas = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+          raw_img.thumbnail((512, 512), Image.LANCZOS)
+          offset = ((512 - raw_img.width) // 2, (512 - raw_img.height) // 2)
+          canvas.paste(raw_img, offset, raw_img)
+
           res_dir = "android/app/src/main/res"
           anydpi = os.path.join(res_dir, "mipmap-anydpi-v26")
           if os.path.exists(anydpi):
@@ -85,17 +76,11 @@ jobs:
           for folder, size in densities.items():
               out_dir = os.path.join(res_dir, folder)
               os.makedirs(out_dir, exist_ok=True)
+              resized = canvas.resize((size, size), Image.LANCZOS)
               for name in ["ic_launcher.png", "ic_launcher_round.png"]:
-                  out_path = os.path.join(out_dir, name)
-                  try:
-                      from PIL import Image
-                      img = Image.open(icon_src).convert("RGBA").resize((size, size), Image.LANCZOS)
-                      img.save(out_path, "PNG")
-                  except Exception:
-                      if shutil.which("convert"):
-                          subprocess.run(["convert", icon_src, "-resize", f"{size}x{size}", out_path], check=False)
-                      else:
-                          shutil.copyfile(icon_src, out_path)
+                  resized.save(os.path.join(out_dir, name), "PNG")
+
+          print(f"Successfully generated Android icons from {icon_src}")
           EOF
 
       - name: Preserve original system back-button navigation
