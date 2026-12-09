@@ -1,8 +1,11 @@
+import { supabase } from "@/lib/supabase";
+
 export interface MobileNotificationStatus {
   supported: boolean;
   permission: NotificationPermission | "unsupported";
   isIOS: boolean;
   isStandalone: boolean;
+  pushSubscribed: boolean;
 }
 
 export interface SystemNotificationPayload {
@@ -13,22 +16,87 @@ export interface SystemNotificationPayload {
   icon?: string;
 }
 
-/** 註冊通知專用 Service Worker */
+function urlBase64ToUint8Array(base64String: string): Uint8Array {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
 export async function registerNotificationSW(): Promise<ServiceWorkerRegistration | null> {
   if (typeof window === "undefined" || !("serviceWorker" in navigator)) {
     return null;
   }
   try {
-    const registration = await navigator.serviceWorker.register("/sw.js", {
-      scope: "/",
-    });
-    return registration;
+    return await navigator.serviceWorker.register("/sw.js", { scope: "/" });
   } catch {
     return null;
   }
 }
 
-/** 檢測目前手機／瀏覽器的系統通知環境 */
+/** 向手機推播服務註冊背景 Web Push 並同步至 Supabase（關掉 App 也能收到通知） */
+export async function syncBackgroundPushSubscription(
+  userId: string
+): Promise<boolean> {
+  if (
+    typeof window === "undefined" ||
+    !("serviceWorker" in navigator) ||
+    !("PushManager" in window) ||
+    Notification.permission !== "granted"
+  ) {
+    return false;
+  }
+
+  try {
+    let vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || "";
+    if (!vapidPublicKey) {
+      const res = await fetch("/api/push/vapid");
+      const json = await res.json();
+      if (json?.configured && json?.publicKey) {
+        vapidPublicKey = json.publicKey;
+      }
+    }
+
+    if (!vapidPublicKey) return false;
+
+    await registerNotificationSW();
+    const reg = await navigator.serviceWorker.ready;
+    let subscription = await reg.pushManager.getSubscription();
+
+    if (!subscription) {
+      const appServerKey = urlBase64ToUint8Array(vapidPublicKey);
+      subscription = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: appServerKey.buffer as ArrayBuffer,
+      });
+    }
+
+    const jsonSub = subscription.toJSON();
+    if (!jsonSub.endpoint || !jsonSub.keys?.p256dh || !jsonSub.keys?.auth) {
+      return false;
+    }
+
+    await supabase.from("push_subscriptions").upsert(
+      {
+        user_id: userId,
+        endpoint: jsonSub.endpoint,
+        p256dh: jsonSub.keys.p256dh,
+        auth: jsonSub.keys.auth,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "endpoint" }
+    );
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function getMobileNotificationStatus(): MobileNotificationStatus {
   if (typeof window === "undefined") {
     return {
@@ -36,6 +104,7 @@ export function getMobileNotificationStatus(): MobileNotificationStatus {
       permission: "unsupported",
       isIOS: false,
       isStandalone: false,
+      pushSubscribed: false,
     };
   }
 
@@ -60,13 +129,13 @@ export function getMobileNotificationStatus(): MobileNotificationStatus {
     permission,
     isIOS,
     isStandalone,
+    pushSubscribed: permission === "granted" && "PushManager" in window,
   };
 }
 
-/** 透過使用者點擊請求手機系統通知權限 */
-export async function requestMobileNotificationPermission(): Promise<
-  NotificationPermission | "unsupported"
-> {
+export async function requestMobileNotificationPermission(
+  userId?: string
+): Promise<NotificationPermission | "unsupported"> {
   if (typeof window === "undefined" || !("Notification" in window)) {
     return "unsupported";
   }
@@ -75,13 +144,15 @@ export async function requestMobileNotificationPermission(): Promise<
 
   try {
     const result = await Notification.requestPermission();
+    if (result === "granted" && userId) {
+      await syncBackgroundPushSubscription(userId);
+    }
     return result;
   } catch {
     return Notification.permission;
   }
 }
 
-/** 發送手機系統通知（優先透過 ServiceWorkerRegistration.showNotification） */
 export async function sendMobileSystemNotification(
   payload: SystemNotificationPayload
 ): Promise<boolean> {
@@ -101,7 +172,7 @@ export async function sendMobileSystemNotification(
     tag: payload.tag || "mini-message-default",
     renotify: true,
     vibrate: [200, 100, 200],
-    icon: payload.icon || undefined,
+    icon: payload.icon || "/api/icon?size=192",
     data: {
       senderId: payload.senderId || "",
     },
@@ -120,7 +191,7 @@ export async function sendMobileSystemNotification(
       }
     }
   } catch {
-    // 若部分桌面瀏覽器不支援 SW showNotification，退回標準 Notification
+    // 退回標準 Notification
   }
 
   try {
