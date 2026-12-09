@@ -13,9 +13,21 @@
   }
 
   body {
-    background-color: #000000;
+    background-color: #07060a;
     color: #ffffff;
     overscroll-behavior-y: none;
+    font-family: var(--font-jakarta), var(--font-noto-tc), -apple-system,
+      BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    word-break: keep-all;
+    overflow-wrap: break-word;
+    text-wrap: balance;
   }
 
   input,
@@ -27,7 +39,6 @@
     -webkit-touch-callout: default !important;
   }
 
-  /* 隱藏捲軸線條但保留流暢滑動 */
   *::-webkit-scrollbar {
     display: none;
   }
@@ -35,5 +46,155 @@
   * {
     scrollbar-width: none;
     -ms-overflow-style: none;
+  }
+}
+
+@layer components {
+  .jp-font-sans {
+    font-family: var(--font-jakarta), var(--font-noto-tc), -apple-system,
+      BlinkMacSystemFont, sans-serif;
+  }
+
+  /* 標題防斷行專用類別 */
+  .jp-title-nowrap {
+    word-break: keep-all;
+    white-space: nowrap;
+  }
+
+  /* 日系雜誌風雙層高光卡片（內層 1px 鏡面高光 + 外層柔和莓果投影） */
+  .jp-glass-card {
+    background: linear-gradient(
+      145deg,
+      rgba(28, 23, 36, 0.78) 0%,
+      rgba(16, 14, 22, 0.86) 100%
+    );
+    backdrop-filter: blur(24px) saturate(185%);
+    -webkit-backdrop-filter: blur(24px) saturate(185%);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    box-shadow:
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.24),
+      inset 0 0 0 1px rgba(244, 114, 182, 0.08),
+      0 14px 34px -10px rgba(190, 24, 93, 0.26),
+      0 6px 18px -4px rgba(124, 58, 237, 0.2);
+  }
+
+  /* 懸浮導覽列飽和毛玻璃 */
+  .jp-glass-nav {
+    background: linear-gradient(
+      180deg,
+      rgba(18, 15, 24, 0.84) 0%,
+      rgba(11, 10, 16, 0.78) 100%
+    );
+    backdrop-filter: blur(28px) saturate(190%);
+    -webkit-backdrop-filter: blur(28px) saturate(190%);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    box-shadow:
+      inset 0 -1px 0 0 rgba(255, 255, 255, 0.06),
+      0 10px 30px -12px rgba(190, 24, 93, 0.22);
+  }
+
+  /* 月份 / 分類篩選列與膠囊雙層高光 */
+  .jp-glass-pill {
+    background: linear-gradient(
+      145deg,
+      rgba(34, 27, 44, 0.76) 0%,
+      rgba(20, 17, 27, 0.84) 100%
+    );
+    backdrop-filter: blur(20px) saturate(180%);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow:
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.22),
+      0 8px 22px -6px rgba(190, 24, 93, 0.24);
+  }
+
+  .jp-glass-pill-active {
+    background: linear-gradient(
+      135deg,
+      rgba(219, 39, 119, 0.88) 0%,
+      rgba(147, 51, 234, 0.9) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    box-shadow:
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.42),
+      0 10px 26px -6px rgba(219, 39, 119, 0.48),
+      0 4px 12px -2px rgba(147, 51, 234, 0.35);
+  }
+
+  /* 全域彈簧按壓觸覺回饋 scale(0.96) */
+  .jp-spring {
+    transition:
+      transform 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 0.28s ease,
+      background-color 0.22s ease,
+      border-color 0.22s ease;
+    will-change: transform;
+  }
+
+  .jp-spring:active {
+    transform: scale(0.96) !important;
+  }
+
+  /* 卡片瀑布流依序進場 */
+  .jp-waterfall-item {
+    opacity: 0;
+    animation: jpWaterfallEnter 0.48s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    animation-delay: calc(var(--stagger-index, 0) * 52ms);
+  }
+
+  /* 流動光澤 Shimmer 骨架屏 */
+  .jp-shimmer {
+    position: relative;
+    overflow: hidden;
+    background: rgba(255, 255, 255, 0.05);
+  }
+
+  .jp-shimmer::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.06) 35%,
+      rgba(244, 114, 182, 0.16) 50%,
+      rgba(255, 255, 255, 0.06) 65%,
+      transparent 100%
+    );
+    animation: jpShimmerFlow 1.55s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+
+  /* 螢幕上方懸浮 Toast 提示膠囊 */
+  .jp-toast-capsule {
+    animation: jpToastDrop 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+}
+
+@keyframes jpWaterfallEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.975);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes jpShimmerFlow {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes jpToastDrop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -18px) scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
   }
 }
