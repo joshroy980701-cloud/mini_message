@@ -4,9 +4,10 @@ import "./globals.css";
 
 const plusJakartaSans = Plus_Jakarta_Sans({
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700", "800"],
+  weight: ["400", "600", "700", "800"],
   variable: "--font-jakarta",
   display: "swap",
+  adjustFontFallback: true,
 });
 
 const notoSansTC = Noto_Sans_TC({
@@ -14,6 +15,7 @@ const notoSansTC = Noto_Sans_TC({
   preload: false,
   variable: "--font-noto-tc",
   display: "swap",
+  adjustFontFallback: true,
 });
 
 export const metadata: Metadata = {
