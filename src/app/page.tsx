@@ -87,7 +87,7 @@ function isDeletedForUser(deletedBy: unknown, userId: string): boolean {
 }
 
 function formatNotificationPreview(msg: Partial<Message>): string {
-  if (msg.is_unsent) return "已收回一則訊息";
+  if (msg.is_unsent) return "";
   if (msg.file_type === "sticker/builtin") {
     return `[貼圖] ${msg.file_name || ""}`.trim();
   }
@@ -549,7 +549,7 @@ export default function Home() {
     const msgList = (recentMsgs as Message[]) || [];
 
     for (const msg of msgList) {
-      if (isDeletedForUser(msg.deleted_by, userId)) continue;
+      if (msg.is_unsent || isDeletedForUser(msg.deleted_by, userId)) continue;
       const peerId =
         msg.sender_id === userId ? msg.receiver_id : msg.sender_id;
 
@@ -560,7 +560,6 @@ export default function Home() {
       if (
         msg.receiver_id === userId &&
         !msg.read_at &&
-        !msg.is_unsent &&
         selectedUserIdRef.current !== msg.sender_id
       ) {
         unreadMap[msg.sender_id] = (unreadMap[msg.sender_id] || 0) + 1;
@@ -872,7 +871,12 @@ export default function Home() {
         },
         async (payload) => {
           const incoming = payload.new as Message;
-          if (isDeletedForUser(incoming.deleted_by, currentUser.id)) return;
+          if (
+            incoming.is_unsent ||
+            isDeletedForUser(incoming.deleted_by, currentUser.id)
+          ) {
+            return;
+          }
 
           if (incoming.sender_id === currentUser.id) {
             setLastMessageByFriend((prev) => ({
@@ -969,6 +973,11 @@ export default function Home() {
             updated.sender_id === currentUser.id ||
             updated.receiver_id === currentUser.id
           ) {
+            if (updated.is_unsent) {
+              syncFriendData(currentUser.id);
+              return;
+            }
+
             const peerId =
               updated.sender_id === currentUser.id
                 ? updated.receiver_id
@@ -980,10 +989,7 @@ export default function Home() {
                 : prev
             );
 
-            if (
-              updated.receiver_id === currentUser.id &&
-              (updated.read_at || updated.is_unsent)
-            ) {
+            if (updated.receiver_id === currentUser.id && updated.read_at) {
               syncFriendData(currentUser.id);
             }
           }
