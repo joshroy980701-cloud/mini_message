@@ -57,6 +57,10 @@ import {
   sendMobileSystemNotification,
   syncBackgroundPushSubscription,
 } from "@/lib/notifications";
+import {
+  boostProMotionFrame,
+  initAdaptiveRefreshRate,
+} from "@/lib/frameRate";
 import { UI_TEXT } from "@/lib/i18n";
 import { Friendship, Message, Profile } from "@/types/chat";
 import ChatWindow from "@/components/ChatWindow";
@@ -269,6 +273,10 @@ export default function Home() {
   const [isAddingAccount, setIsAddingAccount] = useState(false);
 
   useEffect(() => {
+    initAdaptiveRefreshRate();
+  }, []);
+
+  useEffect(() => {
     selectedUserIdRef.current = selectedUserId;
   }, [selectedUserId]);
 
@@ -316,6 +324,7 @@ export default function Home() {
   const t = UI_TEXT[settings.language] || UI_TEXT["zh-TW"];
 
   const triggerInAppBanner = useCallback((banner: InAppNotificationBanner) => {
+    boostProMotionFrame(360);
     setInAppBanner(banner);
     if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
     bannerTimerRef.current = setTimeout(() => {
@@ -339,6 +348,7 @@ export default function Home() {
   );
 
   const handleOpenChatWithFriend = useCallback((friendId: string) => {
+    boostProMotionFrame(420);
     if (
       typeof window !== "undefined" &&
       !hasPushedChatHistoryRef.current &&
@@ -366,6 +376,7 @@ export default function Home() {
   }, []);
 
   const handleCloseChatToHome = useCallback(() => {
+    boostProMotionFrame(420);
     setSelectedUserId(null);
     if (typeof window !== "undefined" && hasPushedChatHistoryRef.current) {
       hasPushedChatHistoryRef.current = false;
@@ -381,6 +392,7 @@ export default function Home() {
     if (typeof window === "undefined") return;
 
     const handlePopState = () => {
+      boostProMotionFrame(360);
       if (showSettingsModalRef.current) {
         setShowSettingsModal(false);
         return;
@@ -506,6 +518,7 @@ export default function Home() {
   };
 
   const updateSettings = async (patch: Partial<AppSettings>) => {
+    boostProMotionFrame(300);
     const next = { ...settings, ...patch };
     setSettings(next);
     settingsRef.current = next;
@@ -1160,7 +1173,7 @@ export default function Home() {
 
       setSearchResults((data as Profile[]) || []);
       setSearching(false);
-    }, 200);
+    }, 180);
 
     return () => clearTimeout(timer);
   }, [searchQuery, currentUser]);
@@ -1261,6 +1274,7 @@ export default function Home() {
 
     longPressTimerRef.current = setTimeout(() => {
       longPressTriggeredRef.current = true;
+      boostProMotionFrame(360);
       if (typeof navigator !== "undefined" && navigator.vibrate) {
         navigator.vibrate(25);
       }
@@ -1290,6 +1304,7 @@ export default function Home() {
       return;
     }
 
+    boostProMotionFrame(450);
     setSwitchingAccountId(target.id);
     setSelectedUserId(null);
     hasPushedChatHistoryRef.current = false;
@@ -1327,6 +1342,7 @@ export default function Home() {
   };
 
   const handleStartAddAccount = () => {
+    boostProMotionFrame(360);
     setShowAccountSwitcher(false);
     setEmail("");
     setPassword("");
@@ -1753,7 +1769,10 @@ export default function Home() {
               <div className="flex min-w-0 items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setShowSettingsModal(true)}
+                  onClick={() => {
+                    boostProMotionFrame(360);
+                    setShowSettingsModal(true);
+                  }}
                   className="jp-spring jp-glass-pill relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white"
                   title={t.settingsTitle}
                 >
@@ -1780,6 +1799,7 @@ export default function Home() {
                   onContextMenu={(e) => {
                     e.preventDefault();
                     clearLongPressTimer();
+                    boostProMotionFrame(360);
                     setShowAccountSwitcher(true);
                   }}
                   onClick={handleAvatarClick}
@@ -1804,8 +1824,11 @@ export default function Home() {
                 <div className="min-w-0">
                   <button
                     type="button"
-                    onClick={() => setShowAccountSwitcher(true)}
-                    className="jp-spring flex max-w-full items-center gap-1 text-left text-base font-extrabold tracking-tight text-white transition hover:text-[#f9a8d4]"
+                    onClick={() => {
+                      boostProMotionFrame(360);
+                      setShowAccountSwitcher(true);
+                    }}
+                    className="jp-spring flex max-w-full items-center gap-1 text-left text-base font-extrabold tracking-tight text-white hover:text-[#f9a8d4]"
                   >
                     <span className="jp-title-nowrap truncate">
                       {safeCurrentUsername}
@@ -1821,7 +1844,10 @@ export default function Home() {
               <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => setShowSettingsModal(true)}
+                  onClick={() => {
+                    boostProMotionFrame(360);
+                    setShowSettingsModal(true);
+                  }}
                   className="jp-spring relative flex h-8 w-8 items-center justify-center rounded-full text-white hover:bg-white/[0.08]"
                   title="手機系統通知設定"
                 >
@@ -1941,7 +1967,10 @@ export default function Home() {
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={() => setCategoryFilter(tab.id)}
+                    onClick={() => {
+                      boostProMotionFrame(300);
+                      setCategoryFilter(tab.id);
+                    }}
                     className={`jp-spring jp-title-nowrap inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ${
                       active
                         ? "jp-glass-pill-active text-white"
@@ -1974,11 +2003,12 @@ export default function Home() {
                   <button
                     key={monthKey}
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      boostProMotionFrame(300);
                       setSelectedMonth((prev) =>
                         prev === monthKey ? "all" : monthKey
-                      )
-                    }
+                      );
+                    }}
                     className={`jp-spring jp-title-nowrap inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold ${
                       active
                         ? "jp-glass-pill-active text-white"
@@ -1993,7 +2023,10 @@ export default function Home() {
             </div>
           )}
 
-          <div className="flex-1 overflow-y-auto">
+          <div
+            onScroll={() => boostProMotionFrame(320)}
+            className="jp-scroll-gpu flex-1"
+          >
             {searchQuery.trim() ? (
               <div className="p-3">
                 <p className="jp-title-nowrap mb-2.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-[#9d95ae]">
@@ -2231,9 +2264,7 @@ export default function Home() {
                             }
                             onClick={() => handleOpenChatWithFriend(friend.id)}
                             className={`jp-waterfall-item jp-spring jp-glass-card flex w-full items-center gap-3 rounded-2xl px-3.5 py-3 text-left ${
-                              isSelected
-                                ? "ring-1 ring-[#f472b6]/60"
-                                : "hover:border-white/20"
+                              isSelected ? "ring-1 ring-[#f472b6]/60" : ""
                             }`}
                           >
                             <div className="relative shrink-0">
@@ -2342,7 +2373,7 @@ export default function Home() {
 
       {showSettingsModal && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xl sm:items-center sm:p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 sm:items-center sm:p-4"
           onClick={() => setShowSettingsModal(false)}
         >
           <div
@@ -2372,7 +2403,7 @@ export default function Home() {
               </button>
             </div>
 
-            <div className="max-h-[72dvh] space-y-3.5 overflow-y-auto pr-0.5">
+            <div className="jp-scroll-gpu max-h-[72dvh] space-y-3.5 pr-0.5">
               <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-3.5">
                 <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold text-white">
                   <Globe className="h-4 w-4 text-[#f472b6]" />
@@ -2427,16 +2458,19 @@ export default function Home() {
                         notificationsEnabled: !settings.notificationsEnabled,
                       })
                     }
-                    className={`jp-spring relative h-6 w-11 shrink-0 rounded-full transition ${
+                    className={`jp-spring relative h-6 w-11 shrink-0 rounded-full transition-colors ${
                       settings.notificationsEnabled
                         ? "bg-gradient-to-r from-[#db2777] to-[#9333ea]"
                         : "bg-white/15"
                     }`}
                   >
                     <span
-                      className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition ${
-                        settings.notificationsEnabled ? "left-5" : "left-0.5"
-                      }`}
+                      style={{
+                        transform: settings.notificationsEnabled
+                          ? "translate3d(20px, 0, 0)"
+                          : "translate3d(2px, 0, 0)",
+                      }}
+                      className="jp-spring absolute left-0 top-0.5 h-5 w-5 rounded-full bg-white shadow"
                     />
                   </button>
                 </div>
@@ -2456,16 +2490,19 @@ export default function Home() {
                     onClick={() =>
                       updateSettings({ soundEnabled: !settings.soundEnabled })
                     }
-                    className={`jp-spring relative h-6 w-11 shrink-0 rounded-full transition ${
+                    className={`jp-spring relative h-6 w-11 shrink-0 rounded-full transition-colors ${
                       settings.soundEnabled
                         ? "bg-gradient-to-r from-[#db2777] to-[#9333ea]"
                         : "bg-white/15"
                     }`}
                   >
                     <span
-                      className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition ${
-                        settings.soundEnabled ? "left-5" : "left-0.5"
-                      }`}
+                      style={{
+                        transform: settings.soundEnabled
+                          ? "translate3d(20px, 0, 0)"
+                          : "translate3d(2px, 0, 0)",
+                      }}
+                      className="jp-spring absolute left-0 top-0.5 h-5 w-5 rounded-full bg-white shadow"
                     />
                   </button>
                 </div>
@@ -2489,16 +2526,19 @@ export default function Home() {
                         sendSoundEnabled: !settings.sendSoundEnabled,
                       })
                     }
-                    className={`jp-spring relative h-6 w-11 shrink-0 rounded-full transition ${
+                    className={`jp-spring relative h-6 w-11 shrink-0 rounded-full transition-colors ${
                       settings.sendSoundEnabled
                         ? "bg-gradient-to-r from-[#db2777] to-[#9333ea]"
                         : "bg-white/15"
                     }`}
                   >
                     <span
-                      className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition ${
-                        settings.sendSoundEnabled ? "left-5" : "left-0.5"
-                      }`}
+                      style={{
+                        transform: settings.sendSoundEnabled
+                          ? "translate3d(20px, 0, 0)"
+                          : "translate3d(2px, 0, 0)",
+                      }}
+                      className="jp-spring absolute left-0 top-0.5 h-5 w-5 rounded-full bg-white shadow"
                     />
                   </button>
                 </div>
@@ -2522,16 +2562,19 @@ export default function Home() {
                         readReceiptsEnabled: !settings.readReceiptsEnabled,
                       })
                     }
-                    className={`jp-spring relative h-6 w-11 shrink-0 rounded-full transition ${
+                    className={`jp-spring relative h-6 w-11 shrink-0 rounded-full transition-colors ${
                       settings.readReceiptsEnabled
                         ? "bg-gradient-to-r from-[#db2777] to-[#9333ea]"
                         : "bg-white/15"
                     }`}
                   >
                     <span
-                      className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition ${
-                        settings.readReceiptsEnabled ? "left-5" : "left-0.5"
-                      }`}
+                      style={{
+                        transform: settings.readReceiptsEnabled
+                          ? "translate3d(20px, 0, 0)"
+                          : "translate3d(2px, 0, 0)",
+                      }}
+                      className="jp-spring absolute left-0 top-0.5 h-5 w-5 rounded-full bg-white shadow"
                     />
                   </button>
                 </div>
@@ -2583,6 +2626,7 @@ export default function Home() {
               <button
                 type="button"
                 onClick={() => {
+                  boostProMotionFrame(360);
                   setShowSettingsModal(false);
                   setShowAccountSwitcher(true);
                 }}
@@ -2598,7 +2642,7 @@ export default function Home() {
 
       {showAccountSwitcher && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xl sm:items-center sm:p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 sm:items-center sm:p-4"
           onClick={() => setShowAccountSwitcher(false)}
         >
           <div
@@ -2625,7 +2669,7 @@ export default function Home() {
               </button>
             </div>
 
-            <div className="max-h-72 space-y-2 overflow-y-auto">
+            <div className="jp-scroll-gpu max-h-72 space-y-2">
               {displayAccounts.map((acc) => {
                 const isActive = acc.id === currentUser.id;
                 const isSwitching = switchingAccountId === acc.id;
