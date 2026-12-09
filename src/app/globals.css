@@ -61,121 +61,134 @@
     white-space: nowrap;
   }
 
-  /* 日系雜誌風雙層高光卡片（內層 1px 鏡面高光 + 外層柔和莓果投影） */
+  /* 日系雜誌風雙層高光卡片（多層高光漸層＋莓果投影，免除清單內重複 blur 負擔） */
   .jp-glass-card {
     background: linear-gradient(
       145deg,
-      rgba(28, 23, 36, 0.78) 0%,
-      rgba(16, 14, 22, 0.86) 100%
+      rgba(31, 25, 41, 0.92) 0%,
+      rgba(17, 15, 24, 0.95) 100%
     );
-    backdrop-filter: blur(24px) saturate(185%);
-    -webkit-backdrop-filter: blur(24px) saturate(185%);
     border: 1px solid rgba(255, 255, 255, 0.11);
     box-shadow:
       inset 0 1px 0 0 rgba(255, 255, 255, 0.24),
       inset 0 0 0 1px rgba(244, 114, 182, 0.08),
-      0 14px 34px -10px rgba(190, 24, 93, 0.26),
-      0 6px 18px -4px rgba(124, 58, 237, 0.2);
+      0 12px 28px -10px rgba(190, 24, 93, 0.24),
+      0 4px 14px -4px rgba(124, 58, 237, 0.18);
+  }
+
+  /* 彈窗與高優先浮層專用飽和毛玻璃 */
+  .jp-glass-modal {
+    background: linear-gradient(
+      145deg,
+      rgba(28, 23, 36, 0.84) 0%,
+      rgba(16, 14, 22, 0.9) 100%
+    );
+    backdrop-filter: blur(22px) saturate(180%);
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow:
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.25),
+      inset 0 0 0 1px rgba(244, 114, 182, 0.09),
+      0 18px 40px -12px rgba(190, 24, 93, 0.32),
+      0 8px 20px -4px rgba(124, 58, 237, 0.22);
   }
 
   /* 懸浮導覽列飽和毛玻璃 */
   .jp-glass-nav {
     background: linear-gradient(
       180deg,
-      rgba(20, 16, 28, 0.82) 0%,
-      rgba(12, 10, 18, 0.74) 100%
+      rgba(20, 16, 28, 0.84) 0%,
+      rgba(12, 10, 18, 0.78) 100%
     );
-    backdrop-filter: blur(28px) saturate(195%);
-    -webkit-backdrop-filter: blur(28px) saturate(195%);
+    backdrop-filter: blur(20px) saturate(185%);
+    -webkit-backdrop-filter: blur(20px) saturate(185%);
     border-bottom: 1px solid rgba(255, 255, 255, 0.11);
     box-shadow:
       inset 0 -1px 0 0 rgba(255, 255, 255, 0.07),
-      0 12px 32px -12px rgba(190, 24, 93, 0.25);
+      0 10px 28px -12px rgba(190, 24, 93, 0.24);
   }
 
-  /* 月份 / 分類篩選列與膠囊雙層高光 */
+  /* 月份 / 分類篩選列與輸入膠囊雙層高光 */
   .jp-glass-pill {
     background: linear-gradient(
       145deg,
-      rgba(34, 27, 44, 0.76) 0%,
-      rgba(20, 17, 27, 0.84) 100%
+      rgba(34, 27, 44, 0.86) 0%,
+      rgba(20, 17, 27, 0.92) 100%
     );
-    backdrop-filter: blur(22px) saturate(185%);
-    -webkit-backdrop-filter: blur(22px) saturate(185%);
+    backdrop-filter: blur(16px) saturate(175%);
+    -webkit-backdrop-filter: blur(16px) saturate(175%);
     border: 1px solid rgba(255, 255, 255, 0.12);
     box-shadow:
       inset 0 1px 0 0 rgba(255, 255, 255, 0.22),
-      0 8px 22px -6px rgba(190, 24, 93, 0.24);
+      0 6px 18px -6px rgba(190, 24, 93, 0.22);
   }
 
   .jp-glass-pill-active {
     background: linear-gradient(
       135deg,
-      rgba(219, 39, 119, 0.9) 0%,
-      rgba(147, 51, 234, 0.92) 100%
+      rgba(219, 39, 119, 0.94) 0%,
+      rgba(147, 51, 234, 0.95) 100%
     );
-    backdrop-filter: blur(20px) saturate(180%);
-    -webkit-backdrop-filter: blur(20px) saturate(180%);
     border: 1px solid rgba(255, 255, 255, 0.28);
     box-shadow:
       inset 0 1px 0 0 rgba(255, 255, 255, 0.42),
-      0 10px 26px -6px rgba(219, 39, 119, 0.48),
-      0 4px 12px -2px rgba(147, 51, 234, 0.35);
+      0 8px 22px -6px rgba(219, 39, 119, 0.45),
+      0 4px 10px -2px rgba(147, 51, 234, 0.32);
   }
 
   /* 聊天室己方雙層高光莓果漸層氣泡 */
   .jp-bubble-mine {
     background: linear-gradient(
       135deg,
-      rgba(219, 39, 119, 0.92) 0%,
-      rgba(147, 51, 234, 0.92) 58%,
-      rgba(109, 40, 217, 0.94) 100%
+      #db2777 0%,
+      #9333ea 58%,
+      #6d28d9 100%
     );
-    backdrop-filter: blur(18px) saturate(180%);
-    -webkit-backdrop-filter: blur(18px) saturate(180%);
     border: 1px solid rgba(255, 255, 255, 0.24);
     box-shadow:
       inset 0 1px 0 0 rgba(255, 255, 255, 0.38),
       inset 0 0 0 1px rgba(251, 207, 232, 0.12),
-      0 10px 24px -8px rgba(219, 39, 119, 0.42),
-      0 4px 12px -4px rgba(124, 58, 237, 0.28);
+      0 8px 20px -8px rgba(219, 39, 119, 0.38);
   }
 
-  /* 聊天室對方雙層高光深邃毛玻璃氣泡 */
+  /* 聊天室對方雙層高光深邃玻璃氣泡 */
   .jp-bubble-other {
     background: linear-gradient(
       145deg,
-      rgba(34, 28, 44, 0.82) 0%,
-      rgba(20, 17, 28, 0.88) 100%
+      rgba(36, 30, 48, 0.95) 0%,
+      rgba(21, 18, 30, 0.98) 100%
     );
-    backdrop-filter: blur(22px) saturate(185%);
-    -webkit-backdrop-filter: blur(22px) saturate(185%);
     border: 1px solid rgba(255, 255, 255, 0.11);
     box-shadow:
       inset 0 1px 0 0 rgba(255, 255, 255, 0.22),
       inset 0 0 0 1px rgba(244, 114, 182, 0.06),
-      0 10px 24px -10px rgba(190, 24, 93, 0.22);
+      0 8px 20px -10px rgba(190, 24, 93, 0.2);
+  }
+
+  /* 長清單視窗外虛擬化加速 */
+  .jp-msg-row {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 56px;
   }
 
   /* 全域彈簧按壓觸覺回饋 scale(0.96) */
   .jp-spring {
     transition:
-      transform 0.32s cubic-bezier(0.22, 1, 0.36, 1),
-      box-shadow 0.28s ease,
-      background-color 0.22s ease,
-      border-color 0.22s ease;
-    will-change: transform;
+      transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 0.24s ease,
+      background-color 0.2s ease,
+      border-color 0.2s ease;
   }
 
   .jp-spring:active {
     transform: scale(0.96) !important;
   }
 
-  /* 卡片與氣泡瀑布流依序進場 */
+  /* 卡片與氣泡快速瀑布流進場（上限 6 階梯，兼顧質感與零拖延） */
   .jp-waterfall-item {
     opacity: 0;
-    animation: jpWaterfallEnter 0.46s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-    animation-delay: calc(var(--stagger-index, 0) * 44ms);
+    animation: jpWaterfallEnter 0.36s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    animation-delay: calc(min(var(--stagger-index, 0), 6) * 32ms);
   }
 
   /* 流動光澤 Shimmer 骨架屏 */
@@ -198,19 +211,19 @@
       rgba(255, 255, 255, 0.06) 65%,
       transparent 100%
     );
-    animation: jpShimmerFlow 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    animation: jpShimmerFlow 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
   }
 
   /* 螢幕上方懸浮 Toast 提示膠囊 */
   .jp-toast-capsule {
-    animation: jpToastDrop 0.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    animation: jpToastDrop 0.36s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   }
 }
 
 @keyframes jpWaterfallEnter {
   0% {
     opacity: 0;
-    transform: translateY(12px) scale(0.975);
+    transform: translateY(10px) scale(0.98);
   }
   100% {
     opacity: 1;
@@ -227,7 +240,7 @@
 @keyframes jpToastDrop {
   0% {
     opacity: 0;
-    transform: translate(-50%, -18px) scale(0.94);
+    transform: translate(-50%, -16px) scale(0.95);
   }
   100% {
     opacity: 1;
