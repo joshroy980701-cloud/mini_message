@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+// @ts-ignore
 import webpush from "web-push";
 
 export async function POST(req: Request) {
