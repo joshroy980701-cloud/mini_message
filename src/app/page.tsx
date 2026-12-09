@@ -246,7 +246,6 @@ export default function Home() {
     }, 4500);
   }, []);
 
-  // 開啟聊天室時推入一筆歷史狀態，讓手機原生返回鍵／側滑返回能回到軟體首頁
   const handleOpenChatWithFriend = useCallback((friendId: string) => {
     if (
       typeof window !== "undefined" &&
@@ -274,7 +273,6 @@ export default function Home() {
     });
   }, []);
 
-  // 點擊左上角返回鍵回到軟體首頁並同步清理歷史堆疊
   const handleCloseChatToHome = useCallback(() => {
     setSelectedUserId(null);
     if (typeof window !== "undefined" && hasPushedChatHistoryRef.current) {
@@ -287,7 +285,6 @@ export default function Home() {
     }
   }, []);
 
-  // 監聽手機原生返回鍵 / 手勢返回（popstate）
   useEffect(() => {
     if (typeof window === "undefined") return;
 
@@ -706,7 +703,6 @@ export default function Home() {
     return () => subscription.unsubscribe();
   }, [loadUserAndFriends]);
 
-  // 全域線上列表（Presence）監聽
   useEffect(() => {
     if (!currentUser) return;
 
@@ -753,7 +749,6 @@ export default function Home() {
     };
   }, [currentUser]);
 
-  // 全域 Realtime 監聽
   useEffect(() => {
     if (!currentUser) return;
 
@@ -1326,15 +1321,16 @@ export default function Home() {
   if (loading) {
     return (
       <div className="box-border flex h-[100dvh] w-full max-w-[100vw] items-center justify-center overflow-hidden bg-black px-4">
-        <Loader2 className="h-6 w-6 animate-spin text-[#8b2cf5]" />
+        <Loader2 className="h-6 w-6 animate-spin text-[#8b5cf6]" />
       </div>
     );
   }
 
   if (!currentUser || isAddingAccount) {
     return (
-      <div className="box-border flex h-[100dvh] w-full max-w-[100vw] flex-col items-center justify-center overflow-hidden bg-black px-4">
-        <div className="w-full max-w-sm rounded-3xl border border-[#262626] bg-[#121212] p-7 shadow-2xl">
+      <div className="relative box-border flex h-[100dvh] w-full max-w-[100vw] flex-col items-center justify-center overflow-hidden bg-black px-4">
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_20%,rgba(139,92,246,0.14),transparent_55%)]" />
+        <div className="relative w-full max-w-sm rounded-3xl border border-white/10 bg-[#121215]/90 p-7 shadow-[0_24px_60px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-2xl">
           {currentUser && isAddingAccount && (
             <button
               type="button"
@@ -1342,7 +1338,7 @@ export default function Home() {
                 setIsAddingAccount(false);
                 setAuthError("");
               }}
-              className="mb-4 inline-flex items-center gap-1.5 rounded-full bg-[#262626] px-3 py-1 text-xs text-white transition hover:bg-[#323232]"
+              className="mb-4 inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.06] px-3 py-1 text-xs text-white transition hover:bg-white/[0.12]"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               {currentUser.username || "返回"}
@@ -1350,7 +1346,7 @@ export default function Home() {
           )}
 
           <div className="mb-6 flex flex-col items-center text-center">
-            <div className="mb-3 rounded-2xl bg-gradient-to-tr from-amber-500 via-fuchsia-500 to-indigo-500 p-[2px]">
+            <div className="mb-3 rounded-2xl bg-gradient-to-tr from-amber-500 via-fuchsia-500 to-indigo-500 p-[2px] shadow-[0_6px_24px_rgba(168,85,247,0.3)]">
               <div className="flex h-14 w-14 items-center justify-center rounded-[14px] bg-black text-white">
                 <MessageCircle className="h-7 w-7 text-[#a855f7]" />
               </div>
@@ -1358,7 +1354,7 @@ export default function Home() {
             <h1 className="text-2xl font-bold tracking-tight text-white">
               Mini Message
             </h1>
-            <p className="mt-1 text-xs text-[#a8a8a8]">
+            <p className="mt-1 text-xs text-[#a1a1aa]">
               {isSignUp ? "建立個人檔案，搜尋好友開始聊天" : "登入你的深色通訊空間"}
             </p>
           </div>
@@ -1366,7 +1362,7 @@ export default function Home() {
           <form onSubmit={handleAuth} className="space-y-4">
             {isSignUp && (
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-[#a8a8a8]">
+                <label className="mb-1.5 block text-xs font-medium text-[#a1a1aa]">
                   顯示名稱
                 </label>
                 <input
@@ -1375,13 +1371,13 @@ export default function Home() {
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="例如：小明"
-                  className="w-full rounded-xl border border-[#262626] bg-[#1a1a1a] px-3.5 py-2.5 text-base text-white placeholder-[#737373] outline-none transition focus:border-[#8b2cf5] sm:text-sm"
+                  className="w-full rounded-xl border border-white/10 bg-[#18181c] px-3.5 py-2.5 text-base text-white placeholder-[#71717a] outline-none transition focus:border-[#8b5cf6] sm:text-sm"
                 />
               </div>
             )}
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-[#a8a8a8]">
+              <label className="mb-1.5 block text-xs font-medium text-[#a1a1aa]">
                 Email
               </label>
               <input
@@ -1390,12 +1386,12 @@ export default function Home() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
-                className="w-full rounded-xl border border-[#262626] bg-[#1a1a1a] px-3.5 py-2.5 text-base text-white placeholder-[#737373] outline-none transition focus:border-[#8b2cf5] sm:text-sm"
+                className="w-full rounded-xl border border-white/10 bg-[#18181c] px-3.5 py-2.5 text-base text-white placeholder-[#71717a] outline-none transition focus:border-[#8b5cf6] sm:text-sm"
               />
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-[#a8a8a8]">
+              <label className="mb-1.5 block text-xs font-medium text-[#a1a1aa]">
                 密碼（至少 6 個字元）
               </label>
               <input
@@ -1405,7 +1401,7 @@ export default function Home() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                className="w-full rounded-xl border border-[#262626] bg-[#1a1a1a] px-3.5 py-2.5 text-base text-white placeholder-[#737373] outline-none transition focus:border-[#8b2cf5] sm:text-sm"
+                className="w-full rounded-xl border border-white/10 bg-[#18181c] px-3.5 py-2.5 text-base text-white placeholder-[#71717a] outline-none transition focus:border-[#8b5cf6] sm:text-sm"
               />
             </div>
 
@@ -1418,7 +1414,7 @@ export default function Home() {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full rounded-xl bg-gradient-to-r from-[#9333ea] via-[#7c3aed] to-[#6d28d9] py-2.5 text-sm font-semibold text-white shadow-lg transition hover:brightness-110 disabled:opacity-50"
+              className="w-full rounded-xl bg-gradient-to-r from-[#8b5cf6] via-[#7c3aed] to-[#6d28d9] py-2.5 text-sm font-semibold text-white shadow-[0_6px_20px_rgba(124,58,237,0.4)] transition hover:brightness-110 active:scale-[0.99] disabled:opacity-50"
             >
               {submitting ? "..." : isSignUp ? "註冊並登入" : "登入"}
             </button>
@@ -1428,7 +1424,7 @@ export default function Home() {
             <button
               type="button"
               onClick={handleInstallClick}
-              className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#262626] py-2 text-xs font-medium text-[#3797f0] transition hover:bg-[#323232]"
+              className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.05] py-2 text-xs font-medium text-[#38bdf8] transition hover:bg-white/[0.1]"
             >
               <Download className="h-3.5 w-3.5" />
               下載安裝到桌面／主畫面
@@ -1442,7 +1438,7 @@ export default function Home() {
                 setIsSignUp(!isSignUp);
                 setAuthError("");
               }}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#a855f7] hover:text-white"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#c084fc] hover:text-white"
             >
               <UserPlus className="h-3.5 w-3.5" />
               {isSignUp ? "已有帳號？點此登入" : "還沒有帳號？免費註冊"}
@@ -1504,7 +1500,7 @@ export default function Home() {
                 handleCloseChatToHome();
               }
             }}
-            className="flex cursor-pointer items-center gap-3 rounded-2xl border border-[#363636] bg-[#262626]/95 p-3 shadow-2xl backdrop-blur-xl transition hover:border-[#8b2cf5]"
+            className="flex cursor-pointer items-center gap-3 rounded-2xl border border-white/10 bg-[#1c1c20]/95 p-3 shadow-[0_16px_40px_rgba(0,0,0,0.85)] backdrop-blur-2xl transition hover:border-[#8b5cf6]"
           >
             <Avatar
               username={inAppBanner.senderName || "新通知"}
@@ -1517,11 +1513,11 @@ export default function Home() {
                 <p className="truncate text-xs font-bold text-white">
                   {inAppBanner.senderName}
                 </p>
-                <span className="shrink-0 rounded-full bg-[#8b2cf5]/20 px-2 py-0.5 text-[10px] font-semibold text-[#c084fc]">
+                <span className="shrink-0 rounded-full bg-[#8b5cf6]/20 px-2 py-0.5 text-[10px] font-semibold text-[#c084fc]">
                   {inAppBanner.type === "message" ? "新訊息" : "好友邀請"}
                 </span>
               </div>
-              <p className="mt-0.5 truncate text-xs text-[#d4d4d4]">
+              <p className="mt-0.5 truncate text-xs text-[#d4d4d8]">
                 {inAppBanner.preview}
               </p>
             </div>
@@ -1531,7 +1527,7 @@ export default function Home() {
                 e.stopPropagation();
                 setInAppBanner(null);
               }}
-              className="shrink-0 rounded-full p-1 text-[#a8a8a8] hover:text-white"
+              className="shrink-0 rounded-full p-1 text-[#a1a1aa] hover:bg-white/[0.08] hover:text-white"
             >
               <X className="h-4 w-4" />
             </button>
@@ -1541,17 +1537,20 @@ export default function Home() {
 
       <div className="flex h-full w-full min-w-0 overflow-hidden bg-black">
         <aside
-          className={`flex min-w-0 w-full flex-col border-r border-[#1f1f1f] bg-black md:w-80 lg:w-96 ${
+          className={`relative flex min-w-0 w-full flex-col border-r border-white/[0.06] bg-black md:w-80 lg:w-96 ${
             selectedUser ? "hidden md:flex" : "flex"
           }`}
         >
-          <div className="border-b border-[#1f1f1f] px-3.5 py-3.5">
+          {/* 頂部微光環境暈染 */}
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-[radial-gradient(ellipse_at_top,rgba(139,92,246,0.09),transparent_70%)]" />
+
+          <div className="relative z-10 border-b border-white/[0.06] px-3.5 py-3.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => setShowSettingsModal(true)}
-                  className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#262626] text-white transition hover:bg-[#323232]"
+                  className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/[0.08] bg-[#18181c] text-white transition hover:bg-[#232329] active:scale-90"
                   title={t.settingsTitle}
                 >
                   <Settings className="h-4 w-4" />
@@ -1581,7 +1580,7 @@ export default function Home() {
                   }}
                   onClick={handleAvatarClick}
                   disabled={uploadingAvatar}
-                  className="group relative shrink-0 select-none rounded-full focus:outline-none"
+                  className="group relative shrink-0 select-none rounded-full focus:outline-none active:scale-95"
                 >
                   <Avatar
                     username={safeCurrentUsername}
@@ -1589,7 +1588,7 @@ export default function Home() {
                     size="md"
                     ring
                   />
-                  <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-black bg-[#3797f0] text-white shadow">
+                  <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-black bg-gradient-to-tr from-[#2563eb] to-[#38bdf8] text-white shadow">
                     {uploadingAvatar ? (
                       <Loader2 className="h-2.5 w-2.5 animate-spin" />
                     ) : (
@@ -1605,9 +1604,9 @@ export default function Home() {
                     className="flex max-w-full items-center gap-1 text-left text-base font-bold tracking-tight text-white transition hover:text-[#c084fc]"
                   >
                     <span className="truncate">{safeCurrentUsername}</span>
-                    <ChevronDown className="h-4 w-4 shrink-0 text-[#a8a8a8]" />
+                    <ChevronDown className="h-4 w-4 shrink-0 text-[#8e8e93]" />
                   </button>
-                  <p className="truncate text-[11px] text-[#8e8e8e]">
+                  <p className="truncate text-[11px] text-[#71717a]">
                     {t.longPressHint}
                   </p>
                 </div>
@@ -1617,19 +1616,19 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={() => setShowSettingsModal(true)}
-                  className="relative rounded-full p-2 text-white transition hover:bg-[#1a1a1a]"
+                  className="relative flex h-8 w-8 items-center justify-center rounded-full text-white transition hover:bg-white/[0.08] active:scale-90"
                   title="手機系統通知設定"
                 >
                   <Bell
                     className={`h-4 w-4 ${
                       mobileNotifStatus.permission === "granted" &&
                       settings.notificationsEnabled
-                        ? "text-[#a855f7]"
-                        : "text-[#8e8e8e]"
+                        ? "text-[#c084fc]"
+                        : "text-[#8e8e93]"
                     }`}
                   />
                   {totalUnreadMessages > 0 && (
-                    <span className="absolute right-1 top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#ff3040] px-1 text-[9px] font-bold text-white">
+                    <span className="absolute right-0.5 top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-gradient-to-r from-[#f43f5e] to-[#ec4899] px-1 text-[9px] font-bold text-white shadow">
                       {totalUnreadMessages > 99 ? "99+" : totalUnreadMessages}
                     </span>
                   )}
@@ -1638,7 +1637,7 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={toggleFullscreen}
-                  className="rounded-full p-2 text-white transition hover:bg-[#1a1a1a]"
+                  className="flex h-8 w-8 items-center justify-center rounded-full text-white/90 transition hover:bg-white/[0.08] active:scale-90"
                   title={isFullscreen ? "退出全螢幕" : "進入全螢幕"}
                 >
                   {isFullscreen ? (
@@ -1652,7 +1651,7 @@ export default function Home() {
                   <button
                     type="button"
                     onClick={handleInstallClick}
-                    className="rounded-full p-2 text-[#3797f0] transition hover:bg-[#1a1a1a]"
+                    className="flex h-8 w-8 items-center justify-center rounded-full text-[#38bdf8] transition hover:bg-white/[0.08] active:scale-90"
                   >
                     <Download className="h-4 w-4" />
                   </button>
@@ -1661,7 +1660,7 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="rounded-full p-2 text-[#a8a8a8] transition hover:bg-[#1a1a1a] hover:text-rose-400"
+                  className="flex h-8 w-8 items-center justify-center rounded-full text-[#8e8e93] transition hover:bg-white/[0.08] hover:text-rose-400 active:scale-90"
                 >
                   <LogOut className="h-4 w-4" />
                 </button>
@@ -1669,24 +1668,24 @@ export default function Home() {
             </div>
 
             {avatarMessage && (
-              <p className="mt-2 rounded-lg bg-[#262626] px-2.5 py-1 text-[11px] text-[#c084fc]">
+              <p className="mt-2 rounded-xl border border-white/[0.08] bg-[#18181c] px-2.5 py-1 text-[11px] text-[#c084fc]">
                 {avatarMessage}
               </p>
             )}
           </div>
 
           {showEnableSystemNotifBar && (
-            <div className="flex items-center justify-between gap-2 border-b border-[#262626] bg-[#141414] px-3.5 py-2.5">
+            <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] bg-[#131317] px-3.5 py-2.5">
               <div className="flex min-w-0 items-center gap-2">
-                <Smartphone className="h-4 w-4 shrink-0 text-[#3797f0]" />
-                <p className="truncate text-xs font-medium text-[#e5e5e5]">
+                <Smartphone className="h-4 w-4 shrink-0 text-[#38bdf8]" />
+                <p className="truncate text-xs font-medium text-[#e4e4e7]">
                   開啟手機系統通知，關閉軟體也能收訊息
                 </p>
               </div>
               <button
                 type="button"
                 onClick={handleEnableMobileNotifications}
-                className="shrink-0 rounded-lg bg-[#3797f0] px-2.5 py-1 text-xs font-semibold text-white shadow transition hover:brightness-110"
+                className="shrink-0 rounded-full bg-gradient-to-r from-[#2563eb] to-[#38bdf8] px-3 py-1 text-xs font-semibold text-white shadow transition hover:brightness-110"
               >
                 立即允許
               </button>
@@ -1694,7 +1693,7 @@ export default function Home() {
           )}
 
           {showIOSAddToHomeHint && (
-            <div className="flex items-center gap-2 border-b border-[#262626] bg-[#141414] px-3.5 py-2 text-[11px] text-amber-200">
+            <div className="flex items-center gap-2 border-b border-white/[0.06] bg-[#131317] px-3.5 py-2 text-[11px] text-amber-200">
               <Smartphone className="h-3.5 w-3.5 shrink-0 text-amber-400" />
               <span>
                 iPhone 請點 Safari 底部「分享」→「加入主畫面」，即可開啟手機系統通知
@@ -1704,19 +1703,19 @@ export default function Home() {
 
           <div className="px-3 py-2.5">
             <div className="relative flex items-center">
-              <Search className="pointer-events-none absolute left-3.5 h-4 w-4 text-[#8e8e8e]" />
+              <Search className="pointer-events-none absolute left-3.5 h-4 w-4 text-[#71717a]" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={t.searchPlaceholder}
-                className="w-full rounded-full bg-[#262626] py-2 pl-10 pr-8 text-base text-white placeholder-[#8e8e8e] outline-none sm:text-sm"
+                className="w-full rounded-full border border-white/[0.07] bg-[#161619] py-2 pl-10 pr-8 text-base text-white placeholder-[#71717a] outline-none transition focus:border-[#8b5cf6]/50 sm:text-sm"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery("")}
-                  className="absolute right-3 rounded-full p-0.5 text-[#8e8e8e] hover:text-white"
+                  className="absolute right-3 rounded-full p-0.5 text-[#8e8e93] hover:text-white"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -1727,13 +1726,13 @@ export default function Home() {
           <div className="flex-1 overflow-y-auto">
             {searchQuery.trim() ? (
               <div className="p-3">
-                <p className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-[#8e8e8e]">
+                <p className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-[#71717a]">
                   {t.searchResults}
                 </p>
                 {searching ? (
-                  <p className="py-6 text-center text-xs text-[#8e8e8e]">...</p>
+                  <p className="py-6 text-center text-xs text-[#71717a]">...</p>
                 ) : searchResults.length === 0 ? (
-                  <p className="py-6 text-center text-xs text-[#8e8e8e]">
+                  <p className="py-6 text-center text-xs text-[#71717a]">
                     「{searchQuery.trim()}」— 0
                   </p>
                 ) : (
@@ -1751,7 +1750,7 @@ export default function Home() {
                       return (
                         <div
                           key={person.id}
-                          className="flex items-center justify-between rounded-2xl bg-[#141414] px-3 py-2.5"
+                          className="flex items-center justify-between rounded-2xl border border-white/[0.06] bg-[#141417] px-3 py-2.5"
                         >
                           <div className="flex min-w-0 items-center gap-2.5">
                             <Avatar
@@ -1771,7 +1770,7 @@ export default function Home() {
                                 handleOpenChatWithFriend(person.id);
                                 setSearchQuery("");
                               }}
-                              className="rounded-lg bg-[#262626] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#323232]"
+                              className="rounded-full border border-white/10 bg-white/[0.08] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-white/[0.15]"
                             >
                               {t.messageBtn}
                             </button>
@@ -1779,7 +1778,7 @@ export default function Home() {
                             <button
                               type="button"
                               onClick={() => handleAcceptRequest(relation.id)}
-                              className="rounded-lg bg-[#3797f0] px-3 py-1.5 text-xs font-semibold text-white"
+                              className="rounded-full bg-gradient-to-r from-[#2563eb] to-[#38bdf8] px-3.5 py-1.5 text-xs font-semibold text-white"
                             >
                               {t.acceptBtn}
                             </button>
@@ -1789,7 +1788,7 @@ export default function Home() {
                               onClick={() =>
                                 handleRemoveFriendship(relation.id)
                               }
-                              className="rounded-lg bg-[#262626] px-2.5 py-1.5 text-xs text-[#a8a8a8] hover:text-rose-300"
+                              className="rounded-full bg-white/[0.06] px-3 py-1.5 text-xs text-[#a1a1aa] hover:text-rose-300"
                             >
                               {t.sentBtn}
                             </button>
@@ -1797,7 +1796,7 @@ export default function Home() {
                             <button
                               type="button"
                               onClick={() => handleSendFriendRequest(person.id)}
-                              className="inline-flex items-center gap-1 rounded-lg bg-[#3797f0] px-3 py-1.5 text-xs font-semibold text-white"
+                              className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-[#7c3aed] to-[#3b82f6] px-3.5 py-1.5 text-xs font-semibold text-white shadow"
                             >
                               <UserPlus className="h-3.5 w-3.5" />
                               {t.addFriendBtn}
@@ -1819,7 +1818,7 @@ export default function Home() {
                           key={friend.id}
                           type="button"
                           onClick={() => handleOpenChatWithFriend(friend.id)}
-                          className="group flex w-16 shrink-0 flex-col items-center gap-1.5 text-center"
+                          className="group flex w-16 shrink-0 flex-col items-center gap-1.5 text-center transition active:scale-95"
                         >
                           <div className="relative">
                             <Avatar
@@ -1827,9 +1826,9 @@ export default function Home() {
                               avatarUrl={friend.avatar_url}
                               size="lg"
                             />
-                            <span className="absolute bottom-0.5 right-0.5 h-3.5 w-3.5 rounded-full border-2 border-black bg-[#1cd14f]" />
+                            <span className="absolute bottom-0.5 right-0.5 h-3.5 w-3.5 rounded-full border-2 border-black bg-[#1cd14f] shadow-[0_0_8px_rgba(28,209,79,0.65)]" />
                           </div>
-                          <span className="w-full truncate text-xs text-[#d4d4d4]">
+                          <span className="w-full truncate text-xs text-[#d4d4d8]">
                             {friend.username || "好友"}
                           </span>
                         </button>
@@ -1839,9 +1838,9 @@ export default function Home() {
                 )}
 
                 {incomingRequests.length > 0 && (
-                  <div className="border-y border-[#1f1f1f] bg-[#121212] p-3">
+                  <div className="border-y border-white/[0.06] bg-[#111114] p-3">
                     <div className="mb-2 flex items-center justify-between px-1">
-                      <span className="text-xs font-semibold text-[#3797f0]">
+                      <span className="text-xs font-semibold text-[#38bdf8]">
                         {t.friendRequests}（{incomingRequests.length}）
                       </span>
                     </div>
@@ -1852,7 +1851,7 @@ export default function Home() {
                         return (
                           <div
                             key={req.id}
-                            className="flex items-center justify-between rounded-2xl bg-[#1a1a1a] px-3 py-2"
+                            className="flex items-center justify-between rounded-2xl border border-white/[0.06] bg-[#18181c] px-3 py-2"
                           >
                             <div className="flex min-w-0 items-center gap-2.5">
                               <Avatar
@@ -1868,7 +1867,7 @@ export default function Home() {
                               <button
                                 type="button"
                                 onClick={() => handleAcceptRequest(req.id)}
-                                className="inline-flex items-center gap-1 rounded-lg bg-[#3797f0] px-2.5 py-1 text-xs font-semibold text-white"
+                                className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-[#2563eb] to-[#38bdf8] px-3 py-1 text-xs font-semibold text-white"
                               >
                                 <Check className="h-3 w-3" />
                                 {t.acceptBtn}
@@ -1876,7 +1875,7 @@ export default function Home() {
                               <button
                                 type="button"
                                 onClick={() => handleRemoveFriendship(req.id)}
-                                className="rounded-lg bg-[#262626] p-1 text-[#a8a8a8] hover:text-rose-300"
+                                className="rounded-full bg-white/[0.08] p-1.5 text-[#a1a1aa] hover:text-rose-300"
                               >
                                 <X className="h-3.5 w-3.5" />
                               </button>
@@ -1888,14 +1887,14 @@ export default function Home() {
                   </div>
                 )}
 
-                <div className="px-2 py-1">
-                  <div className="mb-1 flex items-center justify-between px-2 py-1.5">
+                <div className="px-2.5 py-1.5">
+                  <div className="mb-1.5 flex items-center justify-between px-2 py-1">
                     <div className="flex items-center gap-2">
-                      <span className="text-sm font-bold text-white">
+                      <span className="text-sm font-bold tracking-tight text-white">
                         {t.messagesHeader}
                       </span>
                       {totalUnreadMessages > 0 && (
-                        <span className="rounded-full bg-[#3797f0] px-2 py-0.5 text-[10px] font-bold text-white">
+                        <span className="rounded-full bg-gradient-to-r from-[#8b5cf6] to-[#3b82f6] px-2 py-0.5 text-[10px] font-bold text-white shadow">
                           {totalUnreadMessages}
                         </span>
                       )}
@@ -1905,7 +1904,7 @@ export default function Home() {
                       <button
                         type="button"
                         onClick={handleMarkAllAsRead}
-                        className="text-xs font-medium text-[#3797f0]"
+                        className="text-xs font-medium text-[#38bdf8] hover:text-white"
                       >
                         全部已讀
                       </button>
@@ -1913,19 +1912,19 @@ export default function Home() {
                   </div>
 
                   {sortedFriends.length === 0 ? (
-                    <div className="px-4 py-10 text-center">
-                      <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#1a1a1a] text-[#8e8e8e]">
+                    <div className="px-4 py-12 text-center">
+                      <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.08] bg-[#161619] text-[#8e8e93]">
                         <Users className="h-6 w-6" />
                       </div>
                       <p className="text-sm font-medium text-white">
                         {t.noFriendsTitle}
                       </p>
-                      <p className="mt-1 text-xs leading-relaxed text-[#8e8e8e]">
+                      <p className="mt-1 text-xs leading-relaxed text-[#71717a]">
                         {t.noFriendsDesc}
                       </p>
                     </div>
                   ) : (
-                    <div className="space-y-0.5">
+                    <div className="space-y-1">
                       {sortedFriends.map((friend) => {
                         const unreadCount = unreadByFriend[friend.id] || 0;
                         const lastMsg = lastMessageByFriend[friend.id];
@@ -1943,10 +1942,10 @@ export default function Home() {
                             key={friend.id}
                             type="button"
                             onClick={() => handleOpenChatWithFriend(friend.id)}
-                            className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition ${
+                            className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition duration-150 active:scale-[0.99] ${
                               selectedUser?.id === friend.id
-                                ? "bg-[#1a1a1a]"
-                                : "hover:bg-[#121212]"
+                                ? "border border-white/[0.08] bg-[#18181c]"
+                                : "hover:bg-white/[0.04]"
                             }`}
                           >
                             <div className="relative shrink-0">
@@ -1956,7 +1955,7 @@ export default function Home() {
                                 size="md"
                               />
                               {isOnline && (
-                                <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-black bg-[#1cd14f]" />
+                                <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-black bg-[#1cd14f] shadow-[0_0_8px_rgba(28,209,79,0.6)]" />
                               )}
                             </div>
 
@@ -1972,14 +1971,14 @@ export default function Home() {
                                   >
                                     {friend.username || "好友"}
                                   </p>
-                                  <UserCheck className="h-3.5 w-3.5 shrink-0 text-[#3797f0]" />
+                                  <UserCheck className="h-3.5 w-3.5 shrink-0 text-[#38bdf8]" />
                                 </div>
                                 {lastMsg?.created_at && (
                                   <span
                                     className={`shrink-0 text-[11px] ${
                                       hasUnread
-                                        ? "font-semibold text-white"
-                                        : "text-[#8e8e8e]"
+                                        ? "font-semibold text-[#c084fc]"
+                                        : "text-[#71717a]"
                                     }`}
                                   >
                                     {formatShortTime(lastMsg.created_at)}
@@ -1992,14 +1991,14 @@ export default function Home() {
                                   className={`truncate text-xs ${
                                     hasUnread
                                       ? "font-semibold text-white"
-                                      : "text-[#8e8e8e]"
+                                      : "text-[#8e8e93]"
                                   }`}
                                 >
                                   {lastPreviewText}
                                 </p>
 
                                 {hasUnread && (
-                                  <span className="flex h-2.5 w-2.5 shrink-0 rounded-full bg-[#3797f0]" />
+                                  <span className="flex h-2.5 w-2.5 shrink-0 rounded-full bg-gradient-to-r from-[#8b5cf6] to-[#38bdf8] shadow-[0_0_8px_rgba(139,92,246,0.8)]" />
                                 )}
                               </div>
                             </div>
@@ -2035,15 +2034,15 @@ export default function Home() {
             />
           ) : (
             <div className="text-center">
-              <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-full border border-[#262626] bg-[#121212] text-white">
-                <MessageCircle className="h-8 w-8" />
+              <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-full border border-white/10 bg-[#141417] text-white shadow-[0_12px_32px_rgba(0,0,0,0.7)]">
+                <MessageCircle className="h-8 w-8 text-[#a855f7]" />
               </div>
               <p className="text-base font-semibold text-white">
                 {t.yourMessagesTitle}
               </p>
-              <p className="mt-1 text-xs text-[#8e8e8e]">{t.yourMessagesDesc}</p>
+              <p className="mt-1 text-xs text-[#71717a]">{t.yourMessagesDesc}</p>
               {totalUnreadMessages > 0 && (
-                <p className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#262626] px-3.5 py-1 text-xs font-medium text-[#3797f0]">
+                <p className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#18181c] px-3.5 py-1 text-xs font-medium text-[#c084fc]">
                   <BellRing className="h-3.5 w-3.5" />
                   目前有 {totalUnreadMessages} 則未讀新訊息
                 </p>
@@ -2055,40 +2054,40 @@ export default function Home() {
 
       {showSettingsModal && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 backdrop-blur-sm sm:items-center sm:p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 backdrop-blur-xl sm:items-center sm:p-4"
           onClick={() => setShowSettingsModal(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-t-3xl bg-[#262626] p-5 shadow-2xl sm:rounded-3xl"
+            className="w-full max-w-md rounded-t-3xl border border-white/10 bg-[#1a1a1e]/95 p-5 shadow-2xl sm:rounded-3xl"
           >
-            <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-[#454545] sm:hidden" />
+            <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-white/20 sm:hidden" />
 
             <div className="mb-4 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#363636] text-white">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-white/[0.06] text-white">
                   <Settings className="h-5 w-5" />
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-white">
                     {t.settingsTitle}
                   </h3>
-                  <p className="text-xs text-[#a8a8a8]">{t.settingsSubtitle}</p>
+                  <p className="text-xs text-[#a1a1aa]">{t.settingsSubtitle}</p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setShowSettingsModal(false)}
-                className="rounded-full p-1.5 text-[#a8a8a8] hover:text-white"
+                className="rounded-full p-1.5 text-[#a1a1aa] hover:bg-white/[0.08] hover:text-white"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
             <div className="max-h-[72dvh] space-y-4 overflow-y-auto pr-0.5">
-              <div className="rounded-2xl bg-[#1a1a1a] p-3.5">
+              <div className="rounded-2xl border border-white/[0.06] bg-[#121215] p-3.5">
                 <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold text-white">
-                  <Globe className="h-4 w-4 text-[#3797f0]" />
+                  <Globe className="h-4 w-4 text-[#38bdf8]" />
                   <span>{t.languageLabel}</span>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
@@ -2101,8 +2100,8 @@ export default function Home() {
                         onClick={() => updateSettings({ language: opt.code })}
                         className={`flex items-center justify-between rounded-xl px-3 py-2 text-xs font-medium transition ${
                           active
-                            ? "bg-[#3797f0] text-white"
-                            : "bg-[#262626] text-[#a8a8a8] hover:text-white"
+                            ? "bg-gradient-to-r from-[#7c3aed] to-[#3b82f6] text-white shadow"
+                            : "bg-white/[0.05] text-[#a1a1aa] hover:text-white"
                         }`}
                       >
                         <span>{opt.label}</span>
@@ -2113,15 +2112,15 @@ export default function Home() {
                 </div>
               </div>
 
-              <div className="divide-y divide-[#2c2c2c] rounded-2xl bg-[#1a1a1a]">
+              <div className="divide-y divide-white/[0.06] rounded-2xl border border-white/[0.06] bg-[#121215]">
                 <div className="flex items-center justify-between p-3.5">
                   <div className="flex items-center gap-3">
-                    <Smartphone className="h-4 w-4 shrink-0 text-[#3797f0]" />
+                    <Smartphone className="h-4 w-4 shrink-0 text-[#38bdf8]" />
                     <div>
                       <p className="text-xs font-semibold text-white">
                         手機系統通知（支援背景推播）
                       </p>
-                      <p className="text-[11px] text-[#8e8e8e]">
+                      <p className="text-[11px] text-[#71717a]">
                         {mobileNotifStatus.permission === "granted"
                           ? "已授權，即使關閉軟體仍可推播至手機通知列"
                           : mobileNotifStatus.permission === "denied"
@@ -2142,12 +2141,12 @@ export default function Home() {
                     }
                     className={`relative h-6 w-11 shrink-0 rounded-full transition ${
                       settings.notificationsEnabled
-                        ? "bg-[#3797f0]"
-                        : "bg-[#454545]"
+                        ? "bg-gradient-to-r from-[#7c3aed] to-[#3b82f6]"
+                        : "bg-white/15"
                     }`}
                   >
                     <span
-                      className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition ${
+                      className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition ${
                         settings.notificationsEnabled ? "left-5" : "left-0.5"
                       }`}
                     />
@@ -2156,12 +2155,12 @@ export default function Home() {
 
                 <div className="flex items-center justify-between p-3.5">
                   <div className="flex items-center gap-3">
-                    <Volume2 className="h-4 w-4 shrink-0 text-[#3797f0]" />
+                    <Volume2 className="h-4 w-4 shrink-0 text-[#38bdf8]" />
                     <div>
                       <p className="text-xs font-semibold text-white">
                         {t.soundLabel}
                       </p>
-                      <p className="text-[11px] text-[#8e8e8e]">{t.soundDesc}</p>
+                      <p className="text-[11px] text-[#71717a]">{t.soundDesc}</p>
                     </div>
                   </div>
                   <button
@@ -2170,11 +2169,13 @@ export default function Home() {
                       updateSettings({ soundEnabled: !settings.soundEnabled })
                     }
                     className={`relative h-6 w-11 shrink-0 rounded-full transition ${
-                      settings.soundEnabled ? "bg-[#3797f0]" : "bg-[#454545]"
+                      settings.soundEnabled
+                        ? "bg-gradient-to-r from-[#7c3aed] to-[#3b82f6]"
+                        : "bg-white/15"
                     }`}
                   >
                     <span
-                      className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition ${
+                      className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition ${
                         settings.soundEnabled ? "left-5" : "left-0.5"
                       }`}
                     />
@@ -2183,12 +2184,12 @@ export default function Home() {
 
                 <div className="flex items-center justify-between p-3.5">
                   <div className="flex items-center gap-3">
-                    <Send className="h-4 w-4 shrink-0 text-[#3797f0]" />
+                    <Send className="h-4 w-4 shrink-0 text-[#38bdf8]" />
                     <div>
                       <p className="text-xs font-semibold text-white">
                         發送訊息提示音
                       </p>
-                      <p className="text-[11px] text-[#8e8e8e]">
+                      <p className="text-[11px] text-[#71717a]">
                         成功送出訊息或媒體時播放輕快提示音
                       </p>
                     </div>
@@ -2202,12 +2203,12 @@ export default function Home() {
                     }
                     className={`relative h-6 w-11 shrink-0 rounded-full transition ${
                       settings.sendSoundEnabled
-                        ? "bg-[#3797f0]"
-                        : "bg-[#454545]"
+                        ? "bg-gradient-to-r from-[#7c3aed] to-[#3b82f6]"
+                        : "bg-white/15"
                     }`}
                   >
                     <span
-                      className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition ${
+                      className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition ${
                         settings.sendSoundEnabled ? "left-5" : "left-0.5"
                       }`}
                     />
@@ -2216,12 +2217,12 @@ export default function Home() {
 
                 <div className="flex items-center justify-between p-3.5">
                   <div className="flex items-center gap-3">
-                    <CheckCheck className="h-4 w-4 shrink-0 text-[#3797f0]" />
+                    <CheckCheck className="h-4 w-4 shrink-0 text-[#38bdf8]" />
                     <div>
                       <p className="text-xs font-semibold text-white">
                         {t.readReceiptsLabel}
                       </p>
-                      <p className="text-[11px] text-[#8e8e8e]">
+                      <p className="text-[11px] text-[#71717a]">
                         {t.readReceiptsDesc}
                       </p>
                     </div>
@@ -2235,12 +2236,12 @@ export default function Home() {
                     }
                     className={`relative h-6 w-11 shrink-0 rounded-full transition ${
                       settings.readReceiptsEnabled
-                        ? "bg-[#3797f0]"
-                        : "bg-[#454545]"
+                        ? "bg-gradient-to-r from-[#7c3aed] to-[#3b82f6]"
+                        : "bg-white/15"
                     }`}
                   >
                     <span
-                      className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition ${
+                      className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition ${
                         settings.readReceiptsEnabled ? "left-5" : "left-0.5"
                       }`}
                     />
@@ -2251,7 +2252,7 @@ export default function Home() {
                   <button
                     type="button"
                     onClick={handleSendTestNotification}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#262626] py-2.5 text-xs font-semibold text-[#3797f0] transition hover:bg-[#323232]"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.05] py-2.5 text-xs font-semibold text-[#38bdf8] transition hover:bg-white/[0.1]"
                   >
                     <BellRing className="h-3.5 w-3.5" />
                     <span>發送測試手機系統通知</span>
@@ -2259,9 +2260,9 @@ export default function Home() {
                 </div>
               </div>
 
-              <div className="rounded-2xl bg-[#1a1a1a] p-3.5">
+              <div className="rounded-2xl border border-white/[0.06] bg-[#121215] p-3.5">
                 <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold text-white">
-                  <Type className="h-4 w-4 text-[#3797f0]" />
+                  <Type className="h-4 w-4 text-[#38bdf8]" />
                   <span>{t.fontSizeLabel}</span>
                 </div>
                 <div className="grid grid-cols-3 gap-2">
@@ -2280,8 +2281,8 @@ export default function Home() {
                         onClick={() => updateSettings({ fontSize: item.id })}
                         className={`rounded-xl py-2 text-xs font-medium transition ${
                           active
-                            ? "bg-[#3797f0] text-white"
-                            : "bg-[#262626] text-[#a8a8a8] hover:text-white"
+                            ? "bg-gradient-to-r from-[#7c3aed] to-[#3b82f6] text-white shadow"
+                            : "bg-white/[0.05] text-[#a1a1aa] hover:text-white"
                         }`}
                       >
                         {item.label}
@@ -2297,7 +2298,7 @@ export default function Home() {
                   setShowSettingsModal(false);
                   setShowAccountSwitcher(true);
                 }}
-                className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#1a1a1a] py-3 text-xs font-semibold text-white transition hover:bg-[#323232]"
+                className="flex w-full items-center justify-center gap-2 rounded-2xl border border-white/[0.08] bg-[#121215] py-3 text-xs font-semibold text-white transition hover:bg-white/[0.08]"
               >
                 <Users className="h-4 w-4" />
                 <span>{t.switchAccountBtn}</span>
@@ -2309,26 +2310,26 @@ export default function Home() {
 
       {showAccountSwitcher && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 backdrop-blur-sm sm:items-center sm:p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 backdrop-blur-xl sm:items-center sm:p-4"
           onClick={() => setShowAccountSwitcher(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-t-3xl bg-[#262626] p-5 shadow-2xl sm:rounded-3xl"
+            className="w-full max-w-md rounded-t-3xl border border-white/10 bg-[#1a1a1e]/95 p-5 shadow-2xl sm:rounded-3xl"
           >
-            <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-[#454545] sm:hidden" />
+            <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-white/20 sm:hidden" />
 
             <div className="mb-4 flex items-center justify-between">
               <div>
                 <h3 className="text-base font-bold text-white">切換帳戶</h3>
-                <p className="text-xs text-[#a8a8a8]">
+                <p className="text-xs text-[#a1a1aa]">
                   點選已登入的帳戶即可立即切換身分
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowAccountSwitcher(false)}
-                className="rounded-full p-1.5 text-[#a8a8a8] hover:text-white"
+                className="rounded-full p-1.5 text-[#a1a1aa] hover:bg-white/[0.08] hover:text-white"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -2347,8 +2348,8 @@ export default function Home() {
                     disabled={Boolean(switchingAccountId)}
                     className={`flex w-full items-center justify-between rounded-2xl px-3.5 py-3 text-left transition ${
                       isActive
-                        ? "bg-[#363636]"
-                        : "bg-[#1a1a1a] hover:bg-[#323232]"
+                        ? "border border-white/10 bg-white/[0.09]"
+                        : "border border-white/[0.05] bg-[#121215] hover:bg-white/[0.06]"
                     }`}
                   >
                     <div className="flex min-w-0 items-center gap-3">
@@ -2363,7 +2364,7 @@ export default function Home() {
                           {acc.username || "帳戶"}
                         </p>
                         {acc.email && (
-                          <p className="truncate text-xs text-[#8e8e8e]">
+                          <p className="truncate text-xs text-[#71717a]">
                             {acc.email}
                           </p>
                         )}
@@ -2371,13 +2372,13 @@ export default function Home() {
                     </div>
 
                     {isSwitching ? (
-                      <Loader2 className="h-5 w-5 shrink-0 animate-spin text-[#3797f0]" />
+                      <Loader2 className="h-5 w-5 shrink-0 animate-spin text-[#38bdf8]" />
                     ) : isActive ? (
-                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#3797f0] text-white">
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-[#7c3aed] to-[#3b82f6] text-white shadow">
                         <Check className="h-3.5 w-3.5" />
                       </span>
                     ) : (
-                      <span className="h-5 w-5 shrink-0 rounded-full border border-[#525252]" />
+                      <span className="h-5 w-5 shrink-0 rounded-full border border-white/20" />
                     )}
                   </button>
                 );
@@ -2386,36 +2387,36 @@ export default function Home() {
               <button
                 type="button"
                 onClick={handleStartAddAccount}
-                className="flex w-full items-center gap-3 rounded-2xl bg-[#1a1a1a] px-3.5 py-3 text-left transition hover:bg-[#323232]"
+                className="flex w-full items-center gap-3 rounded-2xl border border-white/[0.05] bg-[#121215] px-3.5 py-3 text-left transition hover:bg-white/[0.06]"
               >
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#262626] text-white">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.06] text-white">
                   <Plus className="h-5 w-5" />
                 </div>
                 <div>
                   <p className="text-sm font-semibold text-white">新增帳戶</p>
-                  <p className="text-xs text-[#8e8e8e]">
+                  <p className="text-xs text-[#71717a]">
                     登入現有帳戶或註冊新的個人檔案
                   </p>
                 </div>
               </button>
             </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-2 border-t border-[#363636] pt-3">
+            <div className="mt-4 grid grid-cols-2 gap-2 border-t border-white/[0.08] pt-3">
               <button
                 type="button"
                 onClick={() => {
                   setShowAccountSwitcher(false);
                   avatarInputRef.current?.click();
                 }}
-                className="flex items-center justify-center gap-1.5 rounded-xl bg-[#1a1a1a] py-2.5 text-xs font-medium text-white transition hover:bg-[#323232]"
+                className="flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.06] bg-[#121215] py-2.5 text-xs font-medium text-white transition hover:bg-white/[0.08]"
               >
-                <Camera className="h-3.5 w-3.5 text-[#3797f0]" />
+                <Camera className="h-3.5 w-3.5 text-[#38bdf8]" />
                 更換目前頭像
               </button>
               <button
                 type="button"
                 onClick={handleLogout}
-                className="flex items-center justify-center gap-1.5 rounded-xl bg-[#1a1a1a] py-2.5 text-xs font-medium text-[#ff4d4f] transition hover:bg-[#323232]"
+                className="flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.06] bg-[#121215] py-2.5 text-xs font-medium text-[#ff4d4f] transition hover:bg-white/[0.08]"
               >
                 <LogOut className="h-3.5 w-3.5" />
                 登出此帳戶
