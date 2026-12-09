@@ -7,7 +7,10 @@ import {
   BookmarkPlus,
   Check,
   CheckCheck,
+  ChevronLeft,
+  ChevronRight,
   Copy,
+  Download,
   ImagePlus,
   Loader2,
   Reply,
@@ -40,6 +43,19 @@ interface ChatWindowProps {
 
 const QUICK_REACTIONS = ["❤️", "😂", "😮", "😢", "😡", "👍", "🔥"];
 
+function parseGalleryUrls(rawUrl?: string | null): string[] {
+  if (!rawUrl) return [];
+  try {
+    const parsed = JSON.parse(rawUrl);
+    if (Array.isArray(parsed)) {
+      return parsed.filter((u): u is string => typeof u === "string" && Boolean(u));
+    }
+  } catch {
+    // 忽略非 JSON 格式
+  }
+  return [];
+}
+
 function summarizeMessage(msg?: ChatMessage | null): string {
   if (!msg) return "原始訊息";
   if (msg.is_unsent) return "已收回的訊息";
@@ -48,6 +64,10 @@ function summarizeMessage(msg?: ChatMessage | null): string {
   }
   if (msg.file_type === "sticker/image" || msg.file_type === "image/gif") {
     return "[GIF 動態圖]";
+  }
+  if (msg.file_type === "image/gallery") {
+    const urls = parseGalleryUrls(msg.file_url);
+    return urls.length > 0 ? `[${urls.length} 張相片]` : "[多張相片]";
   }
   if (msg.file_type?.startsWith("image/")) return "[相片]";
   return msg.content?.trim() || "訊息";
@@ -69,6 +89,12 @@ export default function ChatWindow({
   const [showPicker, setShowPicker] = useState(false);
   const [savedGifUrls, setSavedGifUrls] = useState<Record<string, boolean>>({});
   const [isReceiverOnline, setIsReceiverOnline] = useState(false);
+
+  // 全螢幕相片燈箱預覽（支援多圖切換與下載）
+  const [lightbox, setLightbox] = useState<{
+    urls: string[];
+    index: number;
+  } | null>(null);
 
   // 左滑回覆狀態
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
@@ -250,7 +276,6 @@ export default function ChatWindow({
       .select()
       .single();
 
-    // 若資料庫尚未新增 reply_to_id 欄位，自動降級為引文格式送出，確保不卡住
     if (error && payload.reply_to_id) {
       const target = messages.find((m) => m.id === payload.reply_to_id);
       const quoteText = target ? `「${summarizeMessage(target)}」\n` : "";
@@ -258,7 +283,9 @@ export default function ChatWindow({
         .from("messages")
         .insert({
           ...baseRow,
-          content: baseRow.content ? `${quoteText}${baseRow.content}` : baseRow.content,
+          content: baseRow.content
+            ? `${quoteText}${baseRow.content}`
+            : baseRow.content,
         })
         .select()
         .single();
@@ -277,7 +304,6 @@ export default function ChatWindow({
       onMessageSent?.(sent);
       scrollToBottom();
 
-      // 同步觸發背景 Web Push（確保對方關閉 App 時也能收到系統通知）
       fetch("/api/push/send", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -321,38 +347,67 @@ export default function ChatWindow({
     });
   };
 
+  // 支援一次選取並上傳多張相片（單張直接送出，多張自動打包為 image/gallery 相簿）
   const handleMediaFileUpload = async (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
-    const file = e.target.files?.[0];
+    const selectedFiles = Array.from(e.target.files || []).slice(0, 12);
     e.target.value = "";
-    if (!file) return;
+    if (selectedFiles.length === 0) return;
 
     const replyId = replyingTo?.id || null;
     setReplyingTo(null);
     setUploadingMedia(true);
+
     try {
-      const ext = file.name.includes(".")
-        ? file.name.split(".").pop()?.replace(/[^a-zA-Z0-9]/g, "") || "bin"
-        : "bin";
-      const filePath = `chat-media/${currentUser.id}/${Date.now()}.${ext}`;
+      const uploadResults = await Promise.all(
+        selectedFiles.map(async (file, idx) => {
+          const ext = file.name.includes(".")
+            ? file.name.split(".").pop()?.replace(/[^a-zA-Z0-9]/g, "") || "jpg"
+            : "jpg";
+          const uniqueSuffix = `${Date.now()}-${idx}-${Math.random()
+            .toString(36)
+            .slice(2, 7)}`;
+          const filePath = `chat-media/${currentUser.id}/${uniqueSuffix}.${ext}`;
 
-      const { error: uploadErr } = await supabase.storage
-        .from("avatars")
-        .upload(filePath, file, {
-          contentType: file.type,
-          upsert: false,
-        });
+          const { error: uploadErr } = await supabase.storage
+            .from("avatars")
+            .upload(filePath, file, {
+              contentType: file.type || "image/jpeg",
+              upsert: false,
+            });
 
-      if (!uploadErr) {
-        const { data: pubData } = supabase.storage
-          .from("avatars")
-          .getPublicUrl(filePath);
+          if (uploadErr) return null;
 
+          const { data: pubData } = supabase.storage
+            .from("avatars")
+            .getPublicUrl(filePath);
+
+          return {
+            url: pubData.publicUrl,
+            type: file.type || "image/jpeg",
+            name: file.name,
+          };
+        })
+      );
+
+      const validUploads = uploadResults.filter(
+        (item): item is { url: string; type: string; name: string } =>
+          Boolean(item?.url)
+      );
+
+      if (validUploads.length === 1) {
         await insertMessage({
-          file_url: pubData.publicUrl,
-          file_type: file.type || "application/octet-stream",
-          file_name: file.name,
+          file_url: validUploads[0].url,
+          file_type: validUploads[0].type,
+          file_name: validUploads[0].name,
+          reply_to_id: replyId,
+        });
+      } else if (validUploads.length > 1) {
+        await insertMessage({
+          file_url: JSON.stringify(validUploads.map((u) => u.url)),
+          file_type: "image/gallery",
+          file_name: `${validUploads.length} 張相片`,
           reply_to_id: replyId,
         });
       }
@@ -411,6 +466,23 @@ export default function ChatWindow({
       .eq("id", msg.id);
   };
 
+  const handleDownloadImage = async (url: string) => {
+    try {
+      const res = await fetch(url);
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = `mini-message-${Date.now()}.jpg`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(blobUrl);
+    } catch {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  };
+
   // 手勢處理：左滑回覆 + 長按開啟對話選單
   const clearLongPress = () => {
     if (longPressTimerRef.current) {
@@ -455,7 +527,6 @@ export default function ChatWindow({
       clearLongPress();
     }
 
-    // 偵測水平左滑手勢（dx < 0）
     if (Math.abs(dx) > Math.abs(dy) && dx < -10) {
       setSwipingMsgId(msg.id);
       setSwipeOffset(Math.max(-72, dx));
@@ -534,7 +605,7 @@ export default function ChatWindow({
         </div>
       </header>
 
-      {/* 訊息列表區（支援左滑回覆與長按對話操作列表） */}
+      {/* 訊息列表區（支援多張相片網格、左滑回覆與長按對話操作列表） */}
       <div className="flex-1 space-y-2.5 overflow-x-hidden overflow-y-auto px-3.5 py-4">
         {loading ? (
           <div className="flex h-full items-center justify-center">
@@ -552,7 +623,7 @@ export default function ChatWindow({
               {receiver.username}
             </p>
             <p className="mt-1 text-xs text-zinc-500">
-              左滑訊息可快速回覆，長按訊息可開啟功能選單
+              支援一次多選傳送相片、左滑快速回覆、長按開啟功能選單
             </p>
           </div>
         ) : (
@@ -564,6 +635,8 @@ export default function ChatWindow({
             const isGif =
               msg.file_type === "image/gif" ||
               msg.file_type === "sticker/image";
+            const isGallery = msg.file_type === "image/gallery";
+            const galleryUrls = isGallery ? parseGalleryUrls(msg.file_url) : [];
 
             const repliedMsg = msg.reply_to_id
               ? messages.find((m) => m.id === msg.reply_to_id) || null
@@ -664,8 +737,35 @@ export default function ChatWindow({
                       </button>
                     )}
 
-                    {/* 貼圖與 GIF 無白邊渲染 */}
-                    {isSticker && msg.file_url ? (
+                    {/* 1. 多張相片相簿網格渲染 */}
+                    {isGallery && galleryUrls.length > 0 ? (
+                      <div
+                        className={`grid gap-1.5 overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/90 p-1.5 ${
+                          galleryUrls.length === 2 || galleryUrls.length === 4
+                            ? "grid-cols-2"
+                            : "grid-cols-3"
+                        }`}
+                      >
+                        {galleryUrls.map((imgUrl, idx) => (
+                          <button
+                            key={`${msg.id}-img-${idx}`}
+                            type="button"
+                            onClick={() =>
+                              setLightbox({ urls: galleryUrls, index: idx })
+                            }
+                            className="group/item relative aspect-square w-24 overflow-hidden rounded-xl bg-zinc-950 sm:w-28"
+                          >
+                            <img
+                              src={imgUrl}
+                              alt={`相片 ${idx + 1}`}
+                              loading="lazy"
+                              className="h-full w-full object-cover transition group-hover/item:scale-105"
+                            />
+                          </button>
+                        ))}
+                      </div>
+                    ) : isSticker && msg.file_url ? (
+                      /* 2. 貼圖與自訂 GIF 無白邊渲染 */
                       <div className="relative">
                         <img
                           src={msg.file_url}
@@ -674,14 +774,22 @@ export default function ChatWindow({
                         />
                       </div>
                     ) : msg.file_url && msg.file_type?.startsWith("image/") ? (
-                      <div className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900">
+                      /* 3. 單張相片或線上 GIF 渲染（點擊可放大與下載） */
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLightbox({ urls: [msg.file_url!], index: 0 })
+                        }
+                        className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900"
+                      >
                         <img
                           src={msg.file_url}
                           alt={msg.file_name || "圖片"}
                           className="max-h-64 max-w-full object-contain"
                         />
-                      </div>
+                      </button>
                     ) : (
+                      /* 4. 純文字訊息氣泡 */
                       <div
                         className={`rounded-2xl px-3.5 py-2 leading-relaxed break-words ${fontSizeClass} ${
                           isMine
@@ -784,7 +892,7 @@ export default function ChatWindow({
         />
       )}
 
-      {/* 底部輸入列 */}
+      {/* 底部輸入列（支援多選相片） */}
       <form
         onSubmit={handleSendText}
         className="flex items-center gap-2 border-t border-zinc-800/80 bg-[#111114] px-3 py-2.5"
@@ -793,6 +901,7 @@ export default function ChatWindow({
           ref={mediaInputRef}
           type="file"
           accept="image/*"
+          multiple
           onChange={handleMediaFileUpload}
           className="hidden"
         />
@@ -802,7 +911,7 @@ export default function ChatWindow({
           onClick={() => mediaInputRef.current?.click()}
           disabled={uploadingMedia}
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-zinc-400 transition hover:bg-zinc-800 hover:text-indigo-400"
-          title="傳送相片"
+          title="傳送相片（可一次多選）"
         >
           {uploadingMedia ? (
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -841,6 +950,95 @@ export default function ChatWindow({
           <Send className="h-4 w-4" />
         </button>
       </form>
+
+      {/* 全螢幕相片燈箱預覽（支援多張相片左右切換與下載） */}
+      {lightbox && lightbox.urls.length > 0 && (
+        <div
+          onClick={() => setLightbox(null)}
+          className="fixed inset-0 z-50 flex flex-col items-center justify-between bg-black/95 p-4 backdrop-blur-md"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex w-full max-w-3xl items-center justify-between text-zinc-200"
+          >
+            <span className="text-xs font-medium text-zinc-400">
+              {lightbox.urls.length > 1
+                ? `${lightbox.index + 1} / ${lightbox.urls.length}`
+                : "相片預覽"}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  handleDownloadImage(lightbox.urls[lightbox.index])
+                }
+                className="inline-flex items-center gap-1.5 rounded-full bg-zinc-800 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-600"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>下載相片</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLightbox(null)}
+                className="rounded-full bg-zinc-800 p-2 text-zinc-300 hover:bg-zinc-700 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative flex w-full max-w-4xl flex-1 items-center justify-center overflow-hidden py-4"
+          >
+            {lightbox.urls.length > 1 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setLightbox((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          index:
+                            (prev.index - 1 + prev.urls.length) %
+                            prev.urls.length,
+                        }
+                      : null
+                  )
+                }
+                className="absolute left-2 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-black/70 text-white transition hover:bg-indigo-600"
+              >
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+            )}
+
+            <img
+              src={lightbox.urls[lightbox.index]}
+              alt="預覽圖片"
+              className="max-h-[80dvh] max-w-full rounded-xl object-contain"
+            />
+
+            {lightbox.urls.length > 1 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setLightbox((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          index: (prev.index + 1) % prev.urls.length,
+                        }
+                      : null
+                  )
+                }
+                className="absolute right-2 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-black/70 text-white transition hover:bg-indigo-600"
+              >
+                <ChevronRight className="h-5 w-5" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* 長按對話彈出的快捷表情與功能選單列表 */}
       {contextMenuMsg && (
