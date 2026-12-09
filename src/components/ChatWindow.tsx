@@ -272,7 +272,6 @@ export default function ChatWindow({
     }, 2200);
   };
 
-  // 追蹤「選取複製」視窗中的局部反白片段
   useEffect(() => {
     if (!selectingCopyMsg) {
       setSelectedSnippet("");
@@ -1023,9 +1022,9 @@ export default function ChatWindow({
     const el = document.getElementById(`msg-item-${targetId}`);
     if (el) {
       el.scrollIntoView({ behavior: "smooth", block: "center" });
-      el.classList.add("ring-2", "ring-[#8b2cf5]", "rounded-3xl");
+      el.classList.add("ring-2", "ring-[#8b5cf6]", "rounded-3xl");
       setTimeout(() => {
-        el.classList.remove("ring-2", "ring-[#8b2cf5]", "rounded-3xl");
+        el.classList.remove("ring-2", "ring-[#8b5cf6]", "rounded-3xl");
       }, 1400);
     }
   };
@@ -1086,21 +1085,21 @@ export default function ChatWindow({
       )}
 
       {(toastText || forwardedToast) && (
-        <div className="pointer-events-none absolute left-1/2 top-16 z-40 -translate-x-1/2 rounded-full bg-[#262626] px-4 py-1.5 text-xs font-medium text-white shadow-xl">
+        <div className="pointer-events-none absolute left-1/2 top-16 z-40 -translate-x-1/2 rounded-full border border-white/10 bg-[#1c1c1f]/90 px-4 py-1.5 text-xs font-medium text-white shadow-[0_8px_24px_rgba(0,0,0,0.75)] backdrop-blur-xl">
           {toastText || forwardedToast}
         </div>
       )}
 
-      {/* Instagram 風格純黑頂部導覽列 */}
-      <header className="flex items-center justify-between bg-black px-3 py-2.5">
+      {/* 毛玻璃極簡純黑頂部導覽列 */}
+      <header className="z-20 flex items-center justify-between border-b border-white/[0.06] bg-black/80 px-3 py-2.5 backdrop-blur-2xl">
         <div className="flex min-w-0 items-center gap-3">
           <button
             type="button"
             onClick={onBack}
-            className="rounded-full p-1 text-white transition active:scale-90"
+            className="flex h-9 w-9 items-center justify-center rounded-full text-white transition hover:bg-white/[0.08] active:scale-90"
             title="返回首頁"
           >
-            <ArrowLeft className="h-6 w-6" />
+            <ArrowLeft className="h-5 w-5" />
           </button>
 
           <div className="relative shrink-0">
@@ -1110,20 +1109,22 @@ export default function ChatWindow({
               size="md"
             />
             {isReceiverOnline && (
-              <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-black bg-[#1cd14f]" />
+              <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-black bg-[#1cd14f] shadow-[0_0_8px_rgba(28,209,79,0.6)]" />
             )}
           </div>
 
           <div className="min-w-0">
-            <h2 className="truncate text-[16px] font-bold leading-tight text-white">
+            <h2 className="truncate text-[16px] font-bold leading-tight tracking-tight text-white">
               {safeReceiverName}
             </h2>
-            <p className="mt-0.5 truncate text-[12px] text-[#a8a8a8]">
-              {isReceiverTyping
-                ? "正在輸入..."
-                : isReceiverOnline
-                ? "目前在線上"
-                : "離線"}
+            <p className="mt-0.5 truncate text-[12px] text-[#8e8e93]">
+              {isReceiverTyping ? (
+                <span className="text-[#c084fc]">正在輸入...</span>
+              ) : isReceiverOnline ? (
+                "目前在線上"
+              ) : (
+                "離線"
+              )}
             </p>
           </div>
         </div>
@@ -1135,29 +1136,29 @@ export default function ChatWindow({
               setShowInChatSearch((prev) => !prev);
               setInChatQuery("");
             }}
-            className={`rounded-full p-2 transition ${
+            className={`flex h-9 w-9 items-center justify-center rounded-full transition active:scale-90 ${
               showInChatSearch
-                ? "bg-[#262626] text-white"
-                : "text-white hover:bg-[#1a1a1a]"
+                ? "bg-white/[0.12] text-white"
+                : "text-white/90 hover:bg-white/[0.08]"
             }`}
             title="搜尋對話訊息"
           >
-            <Search className="h-5 w-5" />
+            <Search className="h-[18px] w-[18px]" />
           </button>
         </div>
       </header>
 
       {/* 對話內搜尋列 */}
       {showInChatSearch && (
-        <div className="flex items-center gap-2 border-b border-[#262626] bg-black px-3.5 py-2">
-          <Search className="h-4 w-4 text-[#8e8e8e]" />
+        <div className="flex items-center gap-2.5 border-b border-white/[0.06] bg-[#0c0c0e]/95 px-3.5 py-2 backdrop-blur-xl">
+          <Search className="h-4 w-4 text-[#8e8e93]" />
           <input
             type="text"
             value={inChatQuery}
             onChange={(e) => setInChatQuery(e.target.value)}
             placeholder="搜尋此聊天室訊息..."
             autoFocus
-            className="min-w-0 flex-1 bg-transparent text-sm text-white placeholder-[#8e8e8e] outline-none"
+            className="min-w-0 flex-1 bg-transparent text-sm text-white placeholder-[#71717a] outline-none"
           />
           <button
             type="button"
@@ -1165,26 +1166,28 @@ export default function ChatWindow({
               setShowInChatSearch(false);
               setInChatQuery("");
             }}
-            className="text-xs text-[#a8a8a8] hover:text-white"
+            className="rounded-full bg-white/[0.08] px-2.5 py-1 text-xs font-medium text-[#d4d4d8] hover:text-white"
           >
             取消
           </button>
         </div>
       )}
 
-      {/* 置頂訊息橫幅 */}
+      {/* 置頂訊息毛玻璃橫幅 */}
       {pinnedMessage && (
         <div
           onClick={() => scrollToMessageById(pinnedMessage.id)}
-          className="flex cursor-pointer items-center justify-between gap-2 border-b border-[#1f1f1f] bg-[#121212] px-4 py-2 transition hover:bg-[#1a1a1a]"
+          className="flex cursor-pointer items-center justify-between gap-2 border-b border-white/[0.06] bg-[#121215]/90 px-4 py-2 backdrop-blur-xl transition hover:bg-[#1a1a1f]"
         >
           <div className="flex min-w-0 items-center gap-2.5">
-            <Pin className="h-3.5 w-3.5 shrink-0 text-[#a855f7]" />
+            <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#8b5cf6]/15">
+              <Pin className="h-3.5 w-3.5 text-[#a855f7]" />
+            </div>
             <div className="min-w-0">
-              <p className="text-[11px] font-semibold text-[#a855f7]">
+              <p className="text-[11px] font-semibold text-[#c084fc]">
                 已置頂訊息
               </p>
-              <p className="truncate text-xs text-[#e5e5e5]">
+              <p className="truncate text-xs text-[#e4e4e7]">
                 {summarizeMessage(pinnedMessage)}
               </p>
             </div>
@@ -1195,7 +1198,7 @@ export default function ChatWindow({
               e.stopPropagation();
               handlePinMessage(pinnedMessage);
             }}
-            className="rounded-full p-1 text-[#8e8e8e] hover:text-white"
+            className="rounded-full p-1 text-[#8e8e93] hover:bg-white/[0.08] hover:text-white"
             title="取消置頂"
           >
             <X className="h-3.5 w-3.5" />
@@ -1203,24 +1206,26 @@ export default function ChatWindow({
         </div>
       )}
 
-      {/* 訊息清單區域（純黑底） */}
-      <div className="flex-1 space-y-1.5 overflow-x-hidden overflow-y-auto bg-black px-3 py-3">
+      {/* 訊息清單區域（深邃 OLED 純黑底） */}
+      <div className="flex-1 space-y-2 overflow-x-hidden overflow-y-auto bg-black px-3.5 py-3.5">
         {loading ? (
           <div className="flex h-full items-center justify-center">
-            <Loader2 className="h-5 w-5 animate-spin text-[#8b2cf5]" />
+            <Loader2 className="h-5 w-5 animate-spin text-[#8b5cf6]" />
           </div>
         ) : displayedMessages.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center text-center">
-            <Avatar
-              username={safeReceiverName}
-              avatarUrl={receiver?.avatar_url}
-              size="lg"
-            />
-            <p className="mt-3 text-base font-bold text-white">
+            <div className="rounded-full p-1 ring-1 ring-white/10">
+              <Avatar
+                username={safeReceiverName}
+                avatarUrl={receiver?.avatar_url}
+                size="lg"
+              />
+            </div>
+            <p className="mt-3.5 text-base font-bold tracking-tight text-white">
               {safeReceiverName}
             </p>
-            <p className="mt-1 text-xs text-[#8e8e8e]">
-              雙擊訊息可按愛心、左滑回覆、長按開啟心情拉炮選單
+            <p className="mt-1 max-w-[240px] text-xs leading-relaxed text-[#71717a]">
+              雙擊訊息按愛心、左滑快速回覆、長按開啟心情拉炮選單
             </p>
           </div>
         ) : (
@@ -1249,8 +1254,10 @@ export default function ChatWindow({
             return (
               <div key={msg.id} className="space-y-1.5">
                 {showCenterTimestamp && (
-                  <div className="py-2 text-center text-[11px] font-medium text-[#8e8e8e]">
-                    {formatIgCenterTimestamp(msg.created_at)}
+                  <div className="flex justify-center py-2.5">
+                    <span className="rounded-full border border-white/[0.05] bg-white/[0.03] px-3 py-0.5 text-[11px] font-medium text-[#8e8e93]">
+                      {formatIgCenterTimestamp(msg.created_at)}
+                    </span>
                   </div>
                 )}
 
@@ -1277,7 +1284,7 @@ export default function ChatWindow({
                           0.75 + Math.abs(currentOffset) / 140
                         )})`,
                       }}
-                      className="pointer-events-none absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-[#262626] text-white shadow-lg"
+                      className="pointer-events-none absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-white/10 bg-[#1f1f23] text-white shadow-lg"
                     >
                       <Reply className="h-4 w-4" />
                     </div>
@@ -1313,9 +1320,9 @@ export default function ChatWindow({
                         <button
                           type="button"
                           onClick={() => scrollToMessageById(msg.reply_to_id!)}
-                          className="mb-1 max-w-full rounded-2xl bg-[#1a1a1a] px-3 py-1.5 text-left text-[11px] text-[#a8a8a8] transition hover:bg-[#262626]"
+                          className="mb-1 max-w-full rounded-2xl border border-white/[0.06] bg-[#161619] px-3 py-1.5 text-left text-[11px] text-[#a1a1aa] transition hover:bg-[#1f1f24]"
                         >
-                          <span className="block text-[10px] text-[#8e8e8e]">
+                          <span className="block text-[10px] text-[#71717a]">
                             回覆{" "}
                             {repliedMsg
                               ? repliedMsg.sender_id === currentUser.id
@@ -1323,7 +1330,7 @@ export default function ChatWindow({
                                 : safeReceiverName
                               : "已收回的訊息"}
                           </span>
-                          <span className="line-clamp-1 text-[#d4d4d4]">
+                          <span className="line-clamp-1 text-[#e4e4e7]">
                             {repliedMsg
                               ? summarizeMessage(repliedMsg)
                               : "原始訊息已收回"}
@@ -1341,7 +1348,7 @@ export default function ChatWindow({
 
                         {isGallery && galleryUrls.length > 0 ? (
                           <div
-                            className={`grid gap-1 overflow-hidden rounded-[22px] bg-[#1a1a1a] p-1 ${
+                            className={`grid gap-1 overflow-hidden rounded-[22px] border border-white/[0.08] bg-[#161619] p-1 ${
                               galleryUrls.length === 2 ||
                               galleryUrls.length === 4
                                 ? "grid-cols-2"
@@ -1389,7 +1396,7 @@ export default function ChatWindow({
                                 0
                               )
                             }
-                            className="overflow-hidden rounded-[22px] bg-[#1a1a1a]"
+                            className="overflow-hidden rounded-[22px] border border-white/[0.08] bg-[#161619] shadow-lg"
                           >
                             <img
                               src={msg.file_url}
@@ -1402,8 +1409,8 @@ export default function ChatWindow({
                             style={NO_SELECT_STYLE}
                             className={`select-none rounded-[22px] px-4 py-2.5 leading-snug break-words ${fontSizeClass} ${
                               isMine
-                                ? "bg-gradient-to-br from-[#9333ea] via-[#7c3aed] to-[#6d28d9] text-white"
-                                : "bg-[#262626] text-[#f5f5f5]"
+                                ? "bg-gradient-to-br from-[#8b5cf6] via-[#7c3aed] to-[#5b21b6] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_4px_16px_rgba(109,40,217,0.25)]"
+                                : "border border-white/[0.07] bg-[#1b1b1f] text-[#f4f4f5] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
                             }`}
                           >
                             {msg.content}
@@ -1413,15 +1420,15 @@ export default function ChatWindow({
 
                       {/* 翻譯結果顯示區 */}
                       {(translations[msg.id] || translatingId === msg.id) && (
-                        <div className="mt-1 rounded-2xl border border-[#262626] bg-[#141414] px-3 py-1.5 text-xs text-[#d4d4d4]">
+                        <div className="mt-1 rounded-2xl border border-white/[0.07] bg-[#141417] px-3 py-1.5 text-xs text-[#e4e4e7]">
                           {translatingId === msg.id ? (
-                            <span className="flex items-center gap-1.5 text-[#8e8e8e]">
-                              <Loader2 className="h-3 w-3 animate-spin" />
+                            <span className="flex items-center gap-1.5 text-[#8e8e93]">
+                              <Loader2 className="h-3 w-3 animate-spin text-[#a855f7]" />
                               翻譯中...
                             </span>
                           ) : (
                             <>
-                              <span className="block text-[10px] text-[#a855f7]">
+                              <span className="block text-[10px] font-medium text-[#c084fc]">
                                 翻譯結果
                               </span>
                               <span>{translations[msg.id]}</span>
@@ -1442,11 +1449,11 @@ export default function ChatWindow({
                               key={`${msg.id}-rx-${emoji}`}
                               type="button"
                               onClick={() => handleToggleReaction(msg, emoji)}
-                              className="inline-flex items-center gap-1 rounded-full border-2 border-black bg-[#262626] px-2 py-0.5 text-xs text-white shadow transition active:scale-90"
+                              className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-[#1e1e22] px-2 py-0.5 text-xs text-white shadow-md ring-2 ring-black transition active:scale-90"
                             >
                               <span>{emoji}</span>
                               {users.length > 1 && (
-                                <span className="text-[10px] font-semibold text-[#d4d4d4]">
+                                <span className="text-[10px] font-semibold text-[#d4d4d8]">
                                   {users.length}
                                 </span>
                               )}
@@ -1459,7 +1466,7 @@ export default function ChatWindow({
                       {isMine &&
                         msg.id === lastMyMessageId &&
                         settings?.readReceiptsEnabled && (
-                          <div className="mt-1 flex items-center gap-1 pr-1 text-[11px] text-[#8e8e8e]">
+                          <div className="mt-1 flex items-center gap-1 pr-1.5 text-[11px] text-[#71717a]">
                             {msg.read_at ? (
                               <>
                                 <CheckCheck className="h-3 w-3 text-[#a855f7]" />
@@ -1488,10 +1495,10 @@ export default function ChatWindow({
               avatarUrl={receiver?.avatar_url}
               size="sm"
             />
-            <div className="flex items-center gap-1 rounded-[22px] bg-[#262626] px-4 py-3">
-              <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#8e8e8e] [animation-delay:-0.3s]" />
-              <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#8e8e8e] [animation-delay:-0.15s]" />
-              <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#8e8e8e]" />
+            <div className="flex items-center gap-1 rounded-[22px] border border-white/[0.07] bg-[#1b1b1f] px-4 py-3">
+              <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#a1a1aa] [animation-delay:-0.3s]" />
+              <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#a1a1aa] [animation-delay:-0.15s]" />
+              <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#a1a1aa]" />
             </div>
           </div>
         )}
@@ -1501,9 +1508,9 @@ export default function ChatWindow({
 
       {/* 正在回覆提示條 */}
       {replyingTo && (
-        <div className="flex items-center justify-between gap-2 border-t border-[#262626] bg-[#121212] px-4 py-2">
+        <div className="flex items-center justify-between gap-2 border-t border-white/[0.07] bg-[#121215]/95 px-4 py-2 backdrop-blur-xl">
           <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-medium text-[#a8a8a8]">
+            <p className="text-[11px] font-medium text-[#a1a1aa]">
               正在回覆{" "}
               <span className="font-semibold text-white">
                 {replyingTo.sender_id === currentUser.id
@@ -1511,14 +1518,14 @@ export default function ChatWindow({
                   : safeReceiverName}
               </span>
             </p>
-            <p className="truncate text-xs text-[#8e8e8e]">
+            <p className="truncate text-xs text-[#71717a]">
               {summarizeMessage(replyingTo)}
             </p>
           </div>
           <button
             type="button"
             onClick={() => setReplyingTo(null)}
-            className="rounded-full p-1 text-[#8e8e8e] hover:text-white"
+            className="rounded-full p-1 text-[#8e8e93] hover:bg-white/[0.08] hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
@@ -1534,11 +1541,11 @@ export default function ChatWindow({
         />
       )}
 
-      {/* Instagram 膠囊底部輸入列 */}
-      <div className="bg-black px-3 py-2">
+      {/* 懸浮毛玻璃膠囊底部輸入列（圖示化傳送按鈕） */}
+      <div className="bg-black/90 px-3 pb-2.5 pt-1.5 backdrop-blur-xl">
         <form
           onSubmit={handleSendText}
-          className="flex items-center gap-2 rounded-full bg-[#262626] p-1.5"
+          className="flex items-center gap-2 rounded-full border border-white/[0.09] bg-[#18181b]/95 p-1.5 shadow-[0_8px_28px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.06)] transition-colors focus-within:border-white/[0.18]"
         >
           <input
             ref={cameraInputRef}
@@ -1557,18 +1564,18 @@ export default function ChatWindow({
             className="hidden"
           />
 
-          {/* 左側藍色相機圓形按鈕 */}
+          {/* 左側立體漸層相機圓形按鈕 */}
           <button
             type="button"
             onClick={() => cameraInputRef.current?.click()}
             disabled={uploadingMedia}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#3797f0] text-white transition active:scale-90"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-[#2563eb] to-[#38bdf8] text-white shadow-[0_2px_10px_rgba(56,189,248,0.3)] transition hover:brightness-110 active:scale-90"
             title="拍攝相片"
           >
             {uploadingMedia ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
-              <Camera className="h-5 w-5" />
+              <Camera className="h-[18px] w-[18px]" />
             )}
           </button>
 
@@ -1583,49 +1590,55 @@ export default function ChatWindow({
               emitTypingStatus(Boolean(val.trim()));
             }}
             onBlur={() => emitTypingStatus(false)}
-            placeholder="發送訊息......"
-            className="min-w-0 flex-1 bg-transparent px-1.5 text-[15px] text-white placeholder-[#8e8e8e] outline-none"
+            placeholder="發送訊息..."
+            className="min-w-0 flex-1 bg-transparent px-1.5 text-[15px] text-white placeholder-[#71717a] outline-none"
           />
 
           {text.trim() ? (
             <button
               type="submit"
               disabled={sending}
-              className="shrink-0 px-3 py-1 text-[15px] font-bold text-[#3797f0] transition hover:text-white disabled:opacity-40"
+              aria-label="傳送訊息"
+              title="傳送訊息"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-[#7c3aed] via-[#8b5cf6] to-[#c084fc] text-white shadow-[0_2px_12px_rgba(139,92,246,0.45),inset_0_1px_0_rgba(255,255,255,0.25)] transition duration-150 hover:brightness-110 active:scale-90 disabled:opacity-40"
             >
-              傳送
+              {sending ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Send className="h-4 w-4 -translate-x-[0.5px] translate-y-[0.5px]" />
+              )}
             </button>
           ) : (
-            <div className="flex shrink-0 items-center gap-1 pr-1 text-white">
+            <div className="flex shrink-0 items-center gap-0.5 pr-1 text-white/90">
               <button
                 type="button"
                 onClick={() => mediaInputRef.current?.click()}
                 disabled={uploadingMedia}
-                className="flex h-8 w-8 items-center justify-center rounded-full transition hover:bg-[#363636]"
+                className="flex h-8 w-8 items-center justify-center rounded-full transition hover:bg-white/[0.08] active:scale-90"
                 title="傳送相片（可一次多選）"
               >
-                <ImageIcon className="h-5 w-5" />
+                <ImageIcon className="h-[19px] w-[19px]" />
               </button>
 
               <button
                 type="button"
                 onClick={() => setShowPicker((prev) => !prev)}
-                className={`flex h-8 w-8 items-center justify-center rounded-full transition ${
-                  showPicker ? "text-[#3797f0]" : "hover:bg-[#363636]"
+                className={`flex h-8 w-8 items-center justify-center rounded-full transition active:scale-90 ${
+                  showPicker ? "text-[#38bdf8]" : "hover:bg-white/[0.08]"
                 }`}
                 title="貼圖與 GIF"
               >
-                <Smile className="h-5 w-5" />
+                <Smile className="h-[19px] w-[19px]" />
               </button>
 
               <button
                 type="button"
                 disabled={sending}
                 onClick={handleSendQuickHeart}
-                className="flex h-8 w-8 items-center justify-center rounded-full transition hover:bg-[#363636] active:scale-90"
+                className="flex h-8 w-8 items-center justify-center rounded-full transition hover:bg-white/[0.08] active:scale-90"
                 title="傳送大愛心"
               >
-                <Heart className="h-5 w-5 text-rose-500 fill-rose-500" />
+                <Heart className="h-[19px] w-[19px] fill-rose-500 text-rose-500 drop-shadow-[0_0_6px_rgba(244,63,94,0.4)]" />
               </button>
             </div>
           )}
@@ -1636,13 +1649,13 @@ export default function ChatWindow({
       {lightbox && lightbox.urls.length > 0 && (
         <div
           onClick={() => setLightbox(null)}
-          className="fixed inset-0 z-50 flex flex-col items-center justify-between bg-black/95 p-4 backdrop-blur-md"
+          className="fixed inset-0 z-50 flex flex-col items-center justify-between bg-black/95 p-4 backdrop-blur-xl"
         >
           <div
             onClick={(e) => e.stopPropagation()}
             className="flex w-full max-w-3xl items-center justify-between text-white"
           >
-            <span className="text-xs font-medium text-[#a8a8a8]">
+            <span className="text-xs font-medium text-[#a1a1aa]">
               {lightbox.urls.length > 1
                 ? `${lightbox.index + 1} / ${lightbox.urls.length}`
                 : "相片預覽"}
@@ -1653,7 +1666,7 @@ export default function ChatWindow({
                 onClick={() =>
                   handleDownloadImage(lightbox.urls[lightbox.index])
                 }
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#262626] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#3797f0]"
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#1f1f23] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#3797f0]"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>下載相片</span>
@@ -1661,7 +1674,7 @@ export default function ChatWindow({
               <button
                 type="button"
                 onClick={() => setLightbox(null)}
-                className="rounded-full bg-[#262626] p-2 text-white hover:bg-[#363636]"
+                className="rounded-full border border-white/10 bg-[#1f1f23] p-2 text-white hover:bg-[#2c2c32]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1687,7 +1700,7 @@ export default function ChatWindow({
                       : null
                   )
                 }
-                className="absolute left-2 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-black/70 text-white"
+                className="absolute left-2 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-black/70 text-white backdrop-blur-md"
               >
                 <ChevronLeft className="h-5 w-5" />
               </button>
@@ -1696,7 +1709,7 @@ export default function ChatWindow({
             <img
               src={lightbox.urls[lightbox.index]}
               alt="預覽圖片"
-              className="max-h-[80dvh] max-w-full rounded-xl object-contain"
+              className="max-h-[80dvh] max-w-full rounded-2xl object-contain shadow-2xl"
             />
 
             {lightbox.urls.length > 1 && (
@@ -1712,7 +1725,7 @@ export default function ChatWindow({
                       : null
                   )
                 }
-                className="absolute right-2 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-black/70 text-white"
+                className="absolute right-2 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-black/70 text-white backdrop-blur-md"
               >
                 <ChevronRight className="h-5 w-5" />
               </button>
@@ -1721,13 +1734,13 @@ export default function ChatWindow({
         </div>
       )}
 
-      {/* Instagram 長按選單（已停用文字反白選取 + 新增選取複製功能） */}
+      {/* Instagram 長按選單（玻璃擬態質感＋停用文字反白＋選取複製功能） */}
       {contextMenuMsg && (
         <div
           style={NO_SELECT_STYLE}
           onContextMenu={(e) => e.preventDefault()}
           onClick={() => setContextMenuMsg(null)}
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/80 px-5 backdrop-blur-md select-none"
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/80 px-5 backdrop-blur-xl select-none"
         >
           <div
             style={NO_SELECT_STYLE}
@@ -1735,8 +1748,8 @@ export default function ChatWindow({
             className="flex w-full max-w-sm flex-col items-center select-none"
           >
             {/* 頂部心情回應膠囊 */}
-            <div className="w-full rounded-[26px] bg-[#262626] px-3 py-2.5 shadow-2xl">
-              <p className="mb-1.5 text-center text-[11px] font-medium text-[#a8a8a8]">
+            <div className="w-full rounded-[28px] border border-white/10 bg-[#1c1c20]/95 px-3 py-2.5 shadow-[0_16px_40px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.08)]">
+              <p className="mb-1.5 text-center text-[11px] font-medium text-[#a1a1aa]">
                 按住可發射心情拉炮
               </p>
               <div className="flex items-center justify-between gap-1">
@@ -1790,7 +1803,7 @@ export default function ChatWindow({
                 <button
                   type="button"
                   onClick={() => setShowMoreReactions((prev) => !prev)}
-                  className="flex h-9 w-9 items-center justify-center rounded-full bg-[#363636] text-white transition hover:bg-[#454545]"
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-white/[0.08] text-white transition hover:bg-white/[0.15]"
                   title="更多表情"
                 >
                   <Plus className="h-5 w-5" />
@@ -1798,7 +1811,7 @@ export default function ChatWindow({
               </div>
 
               {showMoreReactions && (
-                <div className="mt-2.5 grid grid-cols-4 gap-1.5 border-t border-[#363636] pt-2.5">
+                <div className="mt-2.5 grid grid-cols-4 gap-1.5 border-t border-white/[0.08] pt-2.5">
                   {IG_EXTRA_REACTIONS.map((emoji) => (
                     <button
                       key={emoji}
@@ -1819,27 +1832,27 @@ export default function ChatWindow({
 
             {/* 被選取的訊息預覽氣泡與時間 */}
             <div className="my-3 flex w-full flex-col items-end">
-              <div className="max-w-[82%] rounded-[22px] bg-gradient-to-br from-[#9333ea] via-[#7c3aed] to-[#6d28d9] px-4 py-2.5 text-[15px] text-white shadow-xl">
+              <div className="max-w-[82%] rounded-[22px] bg-gradient-to-br from-[#8b5cf6] via-[#7c3aed] to-[#5b21b6] px-4 py-2.5 text-[15px] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_8px_24px_rgba(109,40,217,0.35)]">
                 <p className="line-clamp-3 break-words">
                   {summarizeMessage(contextMenuMsg)}
                 </p>
               </div>
-              <span className="mt-1 pr-2 text-[11px] text-[#a8a8a8]">
+              <span className="mt-1 pr-2 text-[11px] text-[#a1a1aa]">
                 {formatIgCenterTimestamp(contextMenuMsg.created_at)}
               </span>
             </div>
 
-            {/* 右側對齊直立式功能表 */}
+            {/* 右側對齊直立式毛玻璃功能表 */}
             <div
               style={NO_SELECT_STYLE}
-              className="w-60 self-end overflow-hidden rounded-2xl bg-[#262626] shadow-2xl select-none"
+              className="w-60 self-end divide-y divide-white/[0.06] overflow-hidden rounded-2xl border border-white/10 bg-[#1c1c20]/95 shadow-[0_20px_50px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.08)] select-none"
             >
               <button
                 type="button"
                 onClick={() => triggerReplyTo(contextMenuMsg)}
-                className="flex w-full items-center gap-3.5 px-4 py-3 text-[15px] font-medium text-white transition hover:bg-[#323232]"
+                className="flex w-full items-center gap-3.5 px-4 py-3 text-[15px] font-medium text-white transition hover:bg-white/[0.07]"
               >
-                <Reply className="h-5 w-5 text-white" />
+                <Reply className="h-[18px] w-[18px] text-white/90" />
                 <span>回覆</span>
               </button>
 
@@ -1850,9 +1863,9 @@ export default function ChatWindow({
                   setContextMenuMsg(null);
                   setForwardingMsg(target);
                 }}
-                className="flex w-full items-center gap-3.5 px-4 py-3 text-[15px] font-medium text-white transition hover:bg-[#323232]"
+                className="flex w-full items-center gap-3.5 px-4 py-3 text-[15px] font-medium text-white transition hover:bg-white/[0.07]"
               >
-                <Send className="h-5 w-5 text-white" />
+                <Send className="h-[18px] w-[18px] text-white/90" />
                 <span>轉寄</span>
               </button>
 
@@ -1860,9 +1873,9 @@ export default function ChatWindow({
                 <button
                   type="button"
                   onClick={() => handleCopyMessageText(contextMenuMsg)}
-                  className="flex w-full items-center gap-3.5 px-4 py-3 text-[15px] font-medium text-white transition hover:bg-[#323232]"
+                  className="flex w-full items-center gap-3.5 px-4 py-3 text-[15px] font-medium text-white transition hover:bg-white/[0.07]"
                 >
-                  <Copy className="h-5 w-5 text-white" />
+                  <Copy className="h-[18px] w-[18px] text-white/90" />
                   <span>複製</span>
                 </button>
               )}
@@ -1876,10 +1889,10 @@ export default function ChatWindow({
                     setSelectedSnippet("");
                     setSelectingCopyMsg(target);
                   }}
-                  className="flex w-full items-center gap-3.5 px-4 py-3 text-[15px] font-medium text-white transition hover:bg-[#323232]"
+                  className="flex w-full items-center gap-3.5 px-4 py-3 text-[15px] font-medium text-white transition hover:bg-white/[0.07]"
                 >
                   <svg
-                    className="h-5 w-5 text-white"
+                    className="h-[18px] w-[18px] text-white/90"
                     viewBox="0 0 24 24"
                     fill="none"
                     stroke="currentColor"
@@ -1911,9 +1924,9 @@ export default function ChatWindow({
                 <button
                   type="button"
                   onClick={() => handleTranslateMessage(contextMenuMsg)}
-                  className="flex w-full items-center gap-3.5 px-4 py-3 text-[15px] font-medium text-white transition hover:bg-[#323232]"
+                  className="flex w-full items-center gap-3.5 px-4 py-3 text-[15px] font-medium text-white transition hover:bg-white/[0.07]"
                 >
-                  <Languages className="h-5 w-5 text-white" />
+                  <Languages className="h-[18px] w-[18px] text-white/90" />
                   <span>
                     {translations[contextMenuMsg.id] ? "顯示原文" : "翻譯"}
                   </span>
@@ -1923,16 +1936,16 @@ export default function ChatWindow({
               <button
                 type="button"
                 onClick={() => handlePinMessage(contextMenuMsg)}
-                className="flex w-full items-center gap-3.5 px-4 py-3 text-[15px] font-medium text-white transition hover:bg-[#323232]"
+                className="flex w-full items-center gap-3.5 px-4 py-3 text-[15px] font-medium text-white transition hover:bg-white/[0.07]"
               >
                 {pinnedMsgId === contextMenuMsg.id ? (
                   <>
-                    <PinOff className="h-5 w-5 text-white" />
+                    <PinOff className="h-[18px] w-[18px] text-white/90" />
                     <span>取消置頂</span>
                   </>
                 ) : (
                   <>
-                    <Pin className="h-5 w-5 text-white" />
+                    <Pin className="h-[18px] w-[18px] text-white/90" />
                     <span>置頂</span>
                   </>
                 )}
@@ -1942,9 +1955,9 @@ export default function ChatWindow({
                 <button
                   type="button"
                   onClick={() => handleUnsendMessage(contextMenuMsg)}
-                  className="flex w-full items-center gap-3.5 px-4 py-3 text-[15px] font-medium text-[#ff4d4f] transition hover:bg-[#323232]"
+                  className="flex w-full items-center gap-3.5 px-4 py-3 text-[15px] font-medium text-[#ff4d4f] transition hover:bg-white/[0.07]"
                 >
-                  <Undo2 className="h-5 w-5 text-[#ff4d4f]" />
+                  <Undo2 className="h-[18px] w-[18px] text-[#ff4d4f]" />
                   <span>收回訊息</span>
                 </button>
               )}
@@ -1952,28 +1965,28 @@ export default function ChatWindow({
               <button
                 type="button"
                 onClick={() => setShowMoreActions((prev) => !prev)}
-                className="flex w-full items-center justify-between px-4 py-3 text-[15px] font-medium text-white transition hover:bg-[#323232]"
+                className="flex w-full items-center justify-between px-4 py-3 text-[15px] font-medium text-white transition hover:bg-white/[0.07]"
               >
                 <span className="flex items-center gap-3.5">
-                  <MoreHorizontal className="h-5 w-5 text-white" />
+                  <MoreHorizontal className="h-[18px] w-[18px] text-white/90" />
                   <span>更多</span>
                 </span>
                 <ChevronRight
-                  className={`h-4 w-4 text-[#a8a8a8] transition-transform ${
+                  className={`h-4 w-4 text-[#a1a1aa] transition-transform ${
                     showMoreActions ? "rotate-90" : ""
                   }`}
                 />
               </button>
 
               {showMoreActions && (
-                <div className="border-t border-[#363636] bg-[#1f1f1f]">
+                <div className="bg-[#151518]">
                   {(contextMenuMsg.file_type === "image/gif" ||
                     contextMenuMsg.file_type === "sticker/image") &&
                     contextMenuMsg.file_url && (
                       <button
                         type="button"
                         onClick={() => handleSaveGifToAccount(contextMenuMsg)}
-                        className="flex w-full items-center gap-3.5 px-4 py-2.5 text-sm font-medium text-[#a855f7] hover:bg-[#2c2c2c]"
+                        className="flex w-full items-center gap-3.5 px-4 py-2.5 text-sm font-medium text-[#c084fc] hover:bg-white/[0.07]"
                       >
                         <BookmarkPlus className="h-4 w-4" />
                         <span>收藏 GIF 到帳號</span>
@@ -1983,7 +1996,7 @@ export default function ChatWindow({
                   <button
                     type="button"
                     onClick={() => handleDeleteForMe(contextMenuMsg)}
-                    className="flex w-full items-center gap-3.5 px-4 py-2.5 text-sm font-medium text-[#ff4d4f] hover:bg-[#2c2c2c]"
+                    className="flex w-full items-center gap-3.5 px-4 py-2.5 text-sm font-medium text-[#ff4d4f] hover:bg-white/[0.07]"
                   >
                     <Trash2 className="h-4 w-4" />
                     <span>從我的畫面刪除</span>
@@ -2005,16 +2018,16 @@ export default function ChatWindow({
             setSelectingCopyMsg(null);
             setSelectedSnippet("");
           }}
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-4 backdrop-blur-sm sm:items-center"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-4 backdrop-blur-xl sm:items-center"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-3xl bg-[#262626] p-5 shadow-2xl"
+            className="w-full max-w-md rounded-3xl border border-white/10 bg-[#1c1c20] p-5 shadow-2xl"
           >
             <div className="mb-2 flex items-center justify-between">
               <div>
                 <h3 className="text-base font-bold text-white">選取複製</h3>
-                <p className="mt-0.5 text-xs text-[#a8a8a8]">
+                <p className="mt-0.5 text-xs text-[#a1a1aa]">
                   長按下方文字並拖曳反白選取需要的片段
                 </p>
               </div>
@@ -2027,7 +2040,7 @@ export default function ChatWindow({
                   setSelectingCopyMsg(null);
                   setSelectedSnippet("");
                 }}
-                className="rounded-full p-1.5 text-[#a8a8a8] hover:text-white"
+                className="rounded-full p-1.5 text-[#a1a1aa] hover:bg-white/[0.08] hover:text-white"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -2035,12 +2048,12 @@ export default function ChatWindow({
 
             <div
               style={ALLOW_SELECT_STYLE}
-              className="mt-3 max-h-60 overflow-y-auto rounded-2xl border border-[#363636] bg-[#141414] p-4 text-[16px] leading-relaxed text-white select-text break-words whitespace-pre-wrap selection:bg-[#8b2cf5] selection:text-white"
+              className="mt-3 max-h-60 overflow-y-auto rounded-2xl border border-white/10 bg-[#111114] p-4 text-[16px] leading-relaxed text-white select-text break-words whitespace-pre-wrap selection:bg-[#8b5cf6] selection:text-white"
             >
               {selectingCopyMsg.content}
             </div>
 
-            <div className="mt-2.5 rounded-xl bg-[#1c1c1c] px-3 py-2 text-xs text-[#a8a8a8]">
+            <div className="mt-2.5 rounded-xl border border-white/[0.05] bg-[#141417] px-3 py-2 text-xs text-[#a1a1aa]">
               {selectedSnippet.trim() ? (
                 <p className="truncate text-[#d8b4fe]">
                   已選取：「{selectedSnippet.trim()}」
@@ -2062,7 +2075,7 @@ export default function ChatWindow({
                   setSelectingCopyMsg(null);
                   setSelectedSnippet("");
                 }}
-                className="rounded-xl bg-[#363636] py-2.5 text-xs font-semibold text-white transition hover:bg-[#454545]"
+                className="rounded-xl border border-white/10 bg-white/[0.06] py-2.5 text-xs font-semibold text-white transition hover:bg-white/[0.12]"
               >
                 複製全部
               </button>
@@ -2077,8 +2090,8 @@ export default function ChatWindow({
                 onClick={handleConfirmSelectCopy}
                 className={`rounded-xl py-2.5 text-xs font-semibold text-white transition ${
                   selectedSnippet.trim()
-                    ? "bg-[#3797f0] hover:brightness-110"
-                    : "bg-[#3797f0]/40 text-white/70"
+                    ? "bg-gradient-to-r from-[#7c3aed] to-[#3b82f6] shadow-lg hover:brightness-110"
+                    : "bg-white/[0.08] text-white/50"
                 }`}
               >
                 複製選取文字
@@ -2092,18 +2105,18 @@ export default function ChatWindow({
       {forwardingMsg && (
         <div
           onClick={() => setForwardingMsg(null)}
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-4 backdrop-blur-xl sm:items-center"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-3xl bg-[#262626] p-4 shadow-2xl"
+            className="w-full max-w-sm rounded-3xl border border-white/10 bg-[#1c1c20] p-4 shadow-2xl"
           >
             <div className="mb-3 flex items-center justify-between">
               <h3 className="text-base font-bold text-white">轉寄給好友</h3>
               <button
                 type="button"
                 onClick={() => setForwardingMsg(null)}
-                className="rounded-full p-1 text-[#a8a8a8] hover:text-white"
+                className="rounded-full p-1 text-[#a1a1aa] hover:bg-white/[0.08] hover:text-white"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -2111,14 +2124,14 @@ export default function ChatWindow({
 
             <div className="max-h-72 space-y-1.5 overflow-y-auto">
               {friends.length === 0 ? (
-                <p className="py-6 text-center text-xs text-[#8e8e8e]">
+                <p className="py-6 text-center text-xs text-[#71717a]">
                   目前沒有其他好友可轉寄
                 </p>
               ) : (
                 friends.map((friend) => (
                   <div
                     key={friend.id}
-                    className="flex items-center justify-between rounded-2xl px-2 py-2 hover:bg-[#323232]"
+                    className="flex items-center justify-between rounded-2xl px-2 py-2 transition hover:bg-white/[0.06]"
                   >
                     <div className="flex min-w-0 items-center gap-3">
                       <Avatar
@@ -2133,7 +2146,7 @@ export default function ChatWindow({
                     <button
                       type="button"
                       onClick={() => handleForwardToFriend(friend)}
-                      className="rounded-lg bg-[#3797f0] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:brightness-110"
+                      className="rounded-full bg-gradient-to-r from-[#7c3aed] to-[#3b82f6] px-3.5 py-1.5 text-xs font-semibold text-white shadow transition hover:brightness-110 active:scale-95"
                     >
                       傳送
                     </button>
