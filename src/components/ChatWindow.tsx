@@ -64,6 +64,18 @@ interface ConfettiParticle {
 const IG_PRIMARY_REACTIONS = ["❤️", "😂", "😮", "😢", "😡", "👍"];
 const IG_EXTRA_REACTIONS = ["🔥", "🎉", "🥳", "😍", "🙏", "👌", "💯", "😭"];
 
+const NO_SELECT_STYLE: React.CSSProperties = {
+  userSelect: "none",
+  WebkitUserSelect: "none",
+  WebkitTouchCallout: "none",
+};
+
+const ALLOW_SELECT_STYLE: React.CSSProperties = {
+  userSelect: "text",
+  WebkitUserSelect: "text",
+  WebkitTouchCallout: "default",
+};
+
 function isDeletedForUser(deletedBy: unknown, userId: string): boolean {
   return Array.isArray(deletedBy) && deletedBy.includes(userId);
 }
@@ -184,6 +196,12 @@ export default function ChatWindow({
   const [forwardingMsg, setForwardingMsg] = useState<ChatMessage | null>(null);
   const [forwardedToast, setForwardedToast] = useState<string | null>(null);
 
+  // 選取複製彈窗
+  const [selectingCopyMsg, setSelectingCopyMsg] = useState<ChatMessage | null>(
+    null
+  );
+  const [selectedSnippet, setSelectedSnippet] = useState("");
+
   // 雙擊愛心與心情拉炮
   const [heartBurstMsgId, setHeartBurstMsgId] = useState<string | null>(null);
   const [confettiParticles, setConfettiParticles] = useState<
@@ -253,6 +271,27 @@ export default function ChatWindow({
       setToastText((prev) => (prev === msg ? null : prev));
     }, 2200);
   };
+
+  // 追蹤「選取複製」視窗中的局部反白片段
+  useEffect(() => {
+    if (!selectingCopyMsg) {
+      setSelectedSnippet("");
+      return;
+    }
+
+    const handleSelectionChange = () => {
+      if (typeof window === "undefined") return;
+      const currentSel = window.getSelection()?.toString() || "";
+      if (currentSel) {
+        setSelectedSnippet(currentSel);
+      }
+    };
+
+    document.addEventListener("selectionchange", handleSelectionChange);
+    return () => {
+      document.removeEventListener("selectionchange", handleSelectionChange);
+    };
+  }, [selectingCopyMsg]);
 
   useEffect(() => {
     try {
@@ -495,6 +534,9 @@ export default function ChatWindow({
   };
 
   const openContextMenuFor = (msg: ChatMessage) => {
+    if (typeof window !== "undefined") {
+      window.getSelection()?.removeAllRanges();
+    }
     setShowMoreReactions(false);
     setShowMoreActions(false);
     setContextMenuMsg(msg);
@@ -778,22 +820,45 @@ export default function ChatWindow({
     setContextMenuMsg(null);
   };
 
-  const handleCopyMessageText = async (msg: ChatMessage) => {
-    if (!msg.content) return;
+  const handleCopyTextDirect = async (
+    textToCopy: string,
+    toastLabel = "已複製文字"
+  ) => {
+    if (!textToCopy) return;
     try {
-      await navigator.clipboard.writeText(msg.content);
-      showToast("已複製文字");
+      await navigator.clipboard.writeText(textToCopy);
+      showToast(toastLabel);
     } catch {
       // 忽略剪貼簿權限限制
     }
+  };
+
+  const handleCopyMessageText = async (msg: ChatMessage) => {
     setContextMenuMsg(null);
+    if (!msg.content) return;
+    await handleCopyTextDirect(msg.content, "已複製文字");
+  };
+
+  const handleConfirmSelectCopy = async () => {
+    const liveSel =
+      typeof window !== "undefined" ? window.getSelection()?.toString() : "";
+    const finalText = (liveSel || selectedSnippet).trim();
+    if (!finalText) {
+      showToast("請先反白選取要複製的文字");
+      return;
+    }
+    await handleCopyTextDirect(finalText, "已複製選取文字");
+    if (typeof window !== "undefined") {
+      window.getSelection()?.removeAllRanges();
+    }
+    setSelectingCopyMsg(null);
+    setSelectedSnippet("");
   };
 
   const handleUnsendMessage = async (msg: ChatMessage) => {
     setContextMenuMsg(null);
     if (msg.sender_id !== currentUser.id) return;
 
-    // 立即從畫面移除該則訊息
     setMessages((prev) => prev.filter((m) => m.id !== msg.id));
     if (pinnedMsgId === msg.id) {
       setPinnedMsgId(null);
@@ -984,7 +1049,10 @@ export default function ChatWindow({
     .find((m) => m.sender_id === currentUser.id)?.id;
 
   return (
-    <div className="relative flex h-full w-full flex-col bg-black text-white">
+    <div
+      style={NO_SELECT_STYLE}
+      className="relative flex h-full w-full select-none flex-col bg-black text-white"
+    >
       <style jsx>{`
         @keyframes igConfettiFall {
           0% {
@@ -1188,6 +1256,7 @@ export default function ChatWindow({
 
                 <div
                   id={`msg-item-${msg.id}`}
+                  style={NO_SELECT_STYLE}
                   onDoubleClick={() => handleDoubleTapHeart(msg)}
                   onTouchStart={(e) => handleMessageTouchStart(e, msg)}
                   onTouchMove={(e) => handleMessageTouchMove(e, msg)}
@@ -1330,7 +1399,8 @@ export default function ChatWindow({
                           </button>
                         ) : (
                           <div
-                            className={`rounded-[22px] px-4 py-2.5 leading-snug break-words ${fontSizeClass} ${
+                            style={NO_SELECT_STYLE}
+                            className={`select-none rounded-[22px] px-4 py-2.5 leading-snug break-words ${fontSizeClass} ${
                               isMine
                                 ? "bg-gradient-to-br from-[#9333ea] via-[#7c3aed] to-[#6d28d9] text-white"
                                 : "bg-[#262626] text-[#f5f5f5]"
@@ -1651,15 +1721,18 @@ export default function ChatWindow({
         </div>
       )}
 
-      {/* Instagram 長按選單（按住可發射心情拉炮 + 直立式功能表） */}
+      {/* Instagram 長按選單（已停用文字反白選取 + 新增選取複製功能） */}
       {contextMenuMsg && (
         <div
+          style={NO_SELECT_STYLE}
+          onContextMenu={(e) => e.preventDefault()}
           onClick={() => setContextMenuMsg(null)}
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/80 px-5 backdrop-blur-md"
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/80 px-5 backdrop-blur-md select-none"
         >
           <div
+            style={NO_SELECT_STYLE}
             onClick={(e) => e.stopPropagation()}
-            className="flex w-full max-w-sm flex-col items-center"
+            className="flex w-full max-w-sm flex-col items-center select-none"
           >
             {/* 頂部心情回應膠囊 */}
             <div className="w-full rounded-[26px] bg-[#262626] px-3 py-2.5 shadow-2xl">
@@ -1757,7 +1830,10 @@ export default function ChatWindow({
             </div>
 
             {/* 右側對齊直立式功能表 */}
-            <div className="w-60 self-end overflow-hidden rounded-2xl bg-[#262626] shadow-2xl">
+            <div
+              style={NO_SELECT_STYLE}
+              className="w-60 self-end overflow-hidden rounded-2xl bg-[#262626] shadow-2xl select-none"
+            >
               <button
                 type="button"
                 onClick={() => triggerReplyTo(contextMenuMsg)}
@@ -1788,6 +1864,46 @@ export default function ChatWindow({
                 >
                   <Copy className="h-5 w-5 text-white" />
                   <span>複製</span>
+                </button>
+              )}
+
+              {contextMenuMsg.content && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = contextMenuMsg;
+                    setContextMenuMsg(null);
+                    setSelectedSnippet("");
+                    setSelectingCopyMsg(target);
+                  }}
+                  className="flex w-full items-center gap-3.5 px-4 py-3 text-[15px] font-medium text-white transition hover:bg-[#323232]"
+                >
+                  <svg
+                    className="h-5 w-5 text-white"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M5 3a2 2 0 0 0-2 2" />
+                    <path d="M19 3a2 2 0 0 1 2 2" />
+                    <path d="M21 19a2 2 0 0 1-2 2" />
+                    <path d="M5 21a2 2 0 0 1-2-2" />
+                    <path d="M9 3h1" />
+                    <path d="M9 21h1" />
+                    <path d="M14 3h1" />
+                    <path d="M14 21h1" />
+                    <path d="M3 9v1" />
+                    <path d="M21 9v1" />
+                    <path d="M3 14v1" />
+                    <path d="M21 14v1" />
+                    <line x1="7" y1="9" x2="17" y2="9" />
+                    <line x1="7" y1="13" x2="17" y2="13" />
+                    <line x1="7" y1="17" x2="13" y2="17" />
+                  </svg>
+                  <span>選取複製</span>
                 </button>
               )}
 
@@ -1874,6 +1990,99 @@ export default function ChatWindow({
                   </button>
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 專屬「選取複製」局部反白視窗 */}
+      {selectingCopyMsg && selectingCopyMsg.content && (
+        <div
+          onClick={() => {
+            if (typeof window !== "undefined") {
+              window.getSelection()?.removeAllRanges();
+            }
+            setSelectingCopyMsg(null);
+            setSelectedSnippet("");
+          }}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-4 backdrop-blur-sm sm:items-center"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl bg-[#262626] p-5 shadow-2xl"
+          >
+            <div className="mb-2 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-white">選取複製</h3>
+                <p className="mt-0.5 text-xs text-[#a8a8a8]">
+                  長按下方文字並拖曳反白選取需要的片段
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (typeof window !== "undefined") {
+                    window.getSelection()?.removeAllRanges();
+                  }
+                  setSelectingCopyMsg(null);
+                  setSelectedSnippet("");
+                }}
+                className="rounded-full p-1.5 text-[#a8a8a8] hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div
+              style={ALLOW_SELECT_STYLE}
+              className="mt-3 max-h-60 overflow-y-auto rounded-2xl border border-[#363636] bg-[#141414] p-4 text-[16px] leading-relaxed text-white select-text break-words whitespace-pre-wrap selection:bg-[#8b2cf5] selection:text-white"
+            >
+              {selectingCopyMsg.content}
+            </div>
+
+            <div className="mt-2.5 rounded-xl bg-[#1c1c1c] px-3 py-2 text-xs text-[#a8a8a8]">
+              {selectedSnippet.trim() ? (
+                <p className="truncate text-[#d8b4fe]">
+                  已選取：「{selectedSnippet.trim()}」
+                </p>
+              ) : (
+                <p>尚未反白選取文字</p>
+              )}
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={async () => {
+                  const full = selectingCopyMsg.content || "";
+                  await handleCopyTextDirect(full, "已複製全部文字");
+                  if (typeof window !== "undefined") {
+                    window.getSelection()?.removeAllRanges();
+                  }
+                  setSelectingCopyMsg(null);
+                  setSelectedSnippet("");
+                }}
+                className="rounded-xl bg-[#363636] py-2.5 text-xs font-semibold text-white transition hover:bg-[#454545]"
+              >
+                複製全部
+              </button>
+              <button
+                type="button"
+                onPointerDown={() => {
+                  if (typeof window !== "undefined") {
+                    const live = window.getSelection()?.toString() || "";
+                    if (live) setSelectedSnippet(live);
+                  }
+                }}
+                onClick={handleConfirmSelectCopy}
+                className={`rounded-xl py-2.5 text-xs font-semibold text-white transition ${
+                  selectedSnippet.trim()
+                    ? "bg-[#3797f0] hover:brightness-110"
+                    : "bg-[#3797f0]/40 text-white/70"
+                }`}
+              >
+                複製選取文字
+              </button>
             </div>
           </div>
         </div>
