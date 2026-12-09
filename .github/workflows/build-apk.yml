@@ -53,21 +53,100 @@ jobs:
 
           base_png = "/tmp/icon_512.png"
           raw_img = None
+          used_real_icon = False
+
+          def render_svg_with_chrome(svg_markup, out_png, auto_fit_bbox=True):
+              if os.path.exists(out_png):
+                  os.remove(out_png)
+              fit_js = """
+              window.addEventListener('load', () => {
+                try {
+                  const svg = document.querySelector('svg');
+                  if (!svg) return;
+                  const b = svg.getBBox();
+                  if (b && b.width > 0 && b.height > 0) {
+                    const pad = Math.max(b.width, b.height) * 0.04;
+                    svg.setAttribute('viewBox', `${b.x - pad} ${b.y - pad} ${b.width + pad * 2} ${b.height + pad * 2}`);
+                  }
+                } catch (e) {}
+              });
+              """ if auto_fit_bbox else ""
+
+              html_path = "/tmp/render_icon.html"
+              html_content = f"""<!DOCTYPE html>
+              <html>
+              <head>
+              <meta charset="utf-8" />
+              <style>
+                * {{ margin: 0; padding: 0; box-sizing: border-box; }}
+                html, body {{
+                  width: 512px;
+                  height: 512px;
+                  overflow: hidden;
+                  background: transparent;
+                  color: #ffffff;
+                  display: flex;
+                  align-items: center;
+                  justify-content: center;
+                }}
+                svg {{
+                  width: 512px !important;
+                  height: 512px !important;
+                  display: block !important;
+                  opacity: 1 !important;
+                  visibility: visible !important;
+                }}
+                svg, svg * {{
+                  animation: none !important;
+                  transition: none !important;
+                }}
+              </style>
+              </head>
+              <body>{svg_markup}<script>{fit_js}</script></body>
+              </html>"""
+              open(html_path, "w", encoding="utf-8").write(html_content)
+
+              chrome_bin = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
+              if chrome_bin:
+                  subprocess.run([
+                      chrome_bin,
+                      "--headless=new",
+                      "--no-sandbox",
+                      "--disable-gpu",
+                      "--default-background-color=00000000",
+                      "--window-size=512,512",
+                      "--hide-scrollbars",
+                      f"--screenshot={out_png}",
+                      f"file://{html_path}"
+                  ], check=False)
+
+              if os.path.exists(out_png):
+                  img = Image.open(out_png).convert("RGBA")
+                  if img.getbbox() is not None:
+                      return img
+              return None
 
           if icon_src and os.path.exists(icon_src):
               print(f"Found icon file: {icon_src}")
               raw_bytes = open(icon_src, "rb").read()
 
-              # 1. 嘗試直接以點陣圖讀取（防止 PNG/JPG 改副檔名為 .svg）
               try:
                   raw_img = Image.open(icon_src).convert("RGBA")
+                  used_real_icon = True
                   print("Loaded raster image directly.")
               except Exception:
                   pass
 
-              # 2. 清理與修復 SVG 語法後透過無頭 Chrome 渲染
               if raw_img is None:
-                  text = raw_bytes.decode("utf-8", errors="replace").lstrip("\ufeff").strip()
+                  if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")):
+                      text = raw_bytes.decode("utf-16", errors="replace").strip()
+                  else:
+                      text = raw_bytes.decode("utf-8-sig", errors="replace").strip()
+
+                  print("--- BEGIN icon.svg PREVIEW ---")
+                  print(text[:1500])
+                  print("--- END icon.svg PREVIEW ---")
+
                   svg_match = re.search(r"<svg\b[\s\S]*?</svg>", text, flags=re.IGNORECASE)
                   svg_text = svg_match.group(0) if svg_match else re.sub(r"<\?xml[^>]*\?>", "", text).strip()
 
@@ -92,75 +171,25 @@ jobs:
 
                       svg_text = re.sub(r"var\(--[^)]+\)", "#f472b6", svg_text)
 
-                      open_tag_match = re.search(r"<svg\b[^>]*>", svg_text, flags=re.IGNORECASE | re.DOTALL)
-                      if open_tag_match:
-                          open_tag = open_tag_match.group(0)
-                          if "viewbox=" not in open_tag.lower():
-                              w_m = re.search(r'\bwidth=["\']([0-9.]+)', open_tag, flags=re.IGNORECASE)
-                              h_m = re.search(r'\bheight=["\']([0-9.]+)', open_tag, flags=re.IGNORECASE)
-                              if w_m and h_m:
-                                  new_open_tag = open_tag[:-1] + f' viewBox="0 0 {w_m.group(1)} {h_m.group(1)}">'
-                                  svg_text = svg_text.replace(open_tag, new_open_tag, 1)
+                      # 優先保留原始 viewBox 渲染
+                      raw_img = render_svg_with_chrome(svg_text, base_png, auto_fit_bbox=False)
 
-                      html_path = "/tmp/render_icon.html"
-                      html_content = f"""<!DOCTYPE html>
-                      <html>
-                      <head>
-                      <meta charset="utf-8" />
-                      <style>
-                        * {{ margin: 0; padding: 0; box-sizing: border-box; }}
-                        html, body {{
-                          width: 512px;
-                          height: 512px;
-                          overflow: hidden;
-                          background: transparent;
-                          color: #ffffff;
-                          display: flex;
-                          align-items: center;
-                          justify-content: center;
-                        }}
-                        svg {{
-                          width: 512px !important;
-                          height: 512px !important;
-                          display: block !important;
-                          opacity: 1 !important;
-                          visibility: visible !important;
-                        }}
-                        svg, svg * {{
-                          animation: none !important;
-                          transition: none !important;
-                        }}
-                      </style>
-                      </head>
-                      <body>{svg_text}</body>
-                      </html>"""
-                      open(html_path, "w", encoding="utf-8").write(html_content)
+                      # 若因 viewBox 偏移導致透明，改用 getBBox 自動對齊圖形邊界
+                      if raw_img is None:
+                          print("Retrying with automatic getBBox viewBox alignment...")
+                          raw_img = render_svg_with_chrome(svg_text, base_png, auto_fit_bbox=True)
 
-                      chrome_bin = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
-                      if chrome_bin:
-                          subprocess.run([
-                              chrome_bin,
-                              "--headless=new",
-                              "--no-sandbox",
-                              "--disable-gpu",
-                              "--default-background-color=00000000",
-                              "--window-size=512,512",
-                              "--hide-scrollbars",
-                              f"--screenshot={base_png}",
-                              f"file://{html_path}"
-                          ], check=False)
+                      # 若仍因異常 clip-path / mask 導致透明，移除遮罩屬性後再試一次
+                      if raw_img is None:
+                          print("Retrying after stripping clip-path and mask attributes...")
+                          no_clip_svg = re.sub(r'\s(?:clip-path|mask)=["\'][^"\']*["\']', "", svg_text, flags=re.IGNORECASE)
+                          raw_img = render_svg_with_chrome(no_clip_svg, base_png, auto_fit_bbox=True)
 
-                      if os.path.exists(base_png):
-                          candidate = Image.open(base_png).convert("RGBA")
-                          if candidate.getbbox() is not None:
-                              raw_img = candidate
-                          else:
-                              print("Warning: icon.svg 渲染仍為空白，檔案前 600 字元如下：")
-                              print(raw_bytes[:600].decode("utf-8", errors="replace"))
+                      if raw_img is not None:
+                          used_real_icon = True
 
-          # 3. 若 icon.svg 無法繪製出內容，自動產生 Mini Message 品牌深色粉紫圖示（確保打包不中斷且不空白）
           if raw_img is None or raw_img.getbbox() is None:
-              print("Using built-in Mini Message dark-pink fallback icon.")
+              print("WARNING: Falling back to built-in Mini Message icon because icon.svg rendered empty.")
               raw_img = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
               draw = ImageDraw.Draw(raw_img)
               draw.rounded_rectangle([56, 56, 456, 456], radius=108, fill=(219, 39, 119, 255))
@@ -227,7 +256,10 @@ jobs:
               with open(os.path.join(anydpi_dir, xml_name), "w", encoding="utf-8") as f:
                   f.write(adaptive_xml)
 
-          print("Successfully generated Android icons.")
+          if used_real_icon:
+              print(f"Successfully generated Android icons from {icon_src}")
+          else:
+              print("Generated fallback Android icons.")
           EOF
 
       - name: Preserve original system back-button navigation
