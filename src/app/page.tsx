@@ -65,6 +65,7 @@ import { UI_TEXT } from "@/lib/i18n";
 import { Friendship, Message, Profile } from "@/types/chat";
 import ChatWindow from "@/components/ChatWindow";
 import Avatar from "@/components/Avatar";
+import NativePushRegistrar from "@/components/NativePushRegistrar";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -1699,6 +1700,8 @@ export default function Home() {
 
   return (
     <main className="relative box-border flex h-[100dvh] w-full max-w-[100vw] overflow-hidden bg-[#07060a] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
+      <NativePushRegistrar userId={currentUser.id} />
+
       {inAppBanner && (
         <div className="jp-toast-capsule fixed left-1/2 top-4 z-50 w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2">
           <div
