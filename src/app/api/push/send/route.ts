@@ -1,168 +1,179 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
+import {
+  getApps,
+  initializeApp,
+  cert,
+  type ServiceAccount,
+} from "firebase-admin/app";
+import { getMessaging } from "firebase-admin/messaging";
 import { createClient } from "@supabase/supabase-js";
 import webpush from "web-push";
-import admin from "firebase-admin";
-
-export const runtime = "nodejs";
 
 function getFirebaseMessaging() {
   const rawJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
   if (!rawJson) return null;
 
-  if (!admin.apps.length) {
-    const serviceAccount = JSON.parse(rawJson);
-    if (typeof serviceAccount.private_key === "string") {
-      serviceAccount.private_key = serviceAccount.private_key.replace(/\\n/g, "\n");
+  try {
+    if (getApps().length === 0) {
+      const serviceAccount = JSON.parse(rawJson) as Record<string, unknown>;
+      if (typeof serviceAccount.private_key === "string") {
+        serviceAccount.private_key = serviceAccount.private_key.replace(
+          /\\n/g,
+          "\n"
+        );
+      }
+      initializeApp({
+        credential: cert(serviceAccount as unknown as ServiceAccount),
+      });
     }
-    admin.initializeApp({
-      credential: admin.credential.cert(serviceAccount),
-    });
+    return getMessaging();
+  } catch (err) {
+    console.error("[push/send] Firebase Admin 初始化失敗:", err);
+    return null;
   }
-  return admin.messaging();
 }
 
-export async function POST(req: NextRequest) {
+export async function POST(req: Request) {
   try {
+    const body = await req.json();
+    const targetUserId = body.receiverId || body.recipientId || body.userId;
+    const senderId = body.senderId || "";
+    const title = body.title || body.senderName || "新訊息";
+    const messageBody = body.body || body.message || body.content || "你有一則新訊息";
+
+    if (!targetUserId) {
+      return NextResponse.json(
+        { error: "Missing receiverId" },
+        { status: 400 }
+      );
+    }
+
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const supabaseKey =
       process.env.SUPABASE_SERVICE_ROLE_KEY ||
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
     if (!supabaseUrl || !supabaseKey) {
-      return NextResponse.json({ error: "缺少 Supabase 環境變數" }, { status: 500 });
+      return NextResponse.json(
+        { error: "Supabase env missing" },
+        { status: 500 }
+      );
     }
 
     const supabase = createClient(supabaseUrl, supabaseKey);
-    const payload = await req.json();
-    const receiverId = String(payload.receiverId || "").trim();
-
-    if (!receiverId) {
-      return NextResponse.json({ error: "缺少 receiverId" }, { status: 400 });
-    }
-
-    const title = String(payload.title || "Mini Message");
-    const body = String(payload.body || "你有一則新訊息");
-    const senderId = String(payload.senderId || "");
-    const tag = String(payload.tag || `chat-${senderId || "general"}`);
-
     let fcmSent = 0;
     let webSent = 0;
 
-    // 1. 發送原生 Android FCM 高優先級推播（穿透休眠喚醒）
+    // 1. 發送 Android / iOS 原生 FCM 高優先級推播
     const messaging = getFirebaseMessaging();
-    if (messaging) {
-      const { data: tokenRows } = await supabase
-        .from("fcm_tokens")
-        .select("token")
-        .eq("user_id", receiverId);
+    const { data: fcmRows } = await supabase
+      .from("fcm_tokens")
+      .select("token")
+      .eq("user_id", targetUserId);
 
-      const tokens = Array.from(
-        new Set(
-          ((tokenRows as { token?: string }[]) || [])
-            .map((r) => r.token)
-            .filter((t): t is string => Boolean(t))
-        )
-      );
+    const tokens = (fcmRows || [])
+      .map((row: { token?: string }) => row.token)
+      .filter((t): t is string => Boolean(t));
 
-      if (tokens.length > 0) {
-        const batchRes = await messaging.sendEachForMulticast({
-          tokens,
-          notification: { title, body },
-          data: { senderId, tag },
-          android: {
-            priority: "high",
-            ttl: 86400 * 1000,
-            notification: {
-              channelId: "messages_high",
-              sound: "default",
-              visibility: "public",
-              tag,
-            },
+    if (messaging && tokens.length > 0) {
+      const fcmRes = await messaging.sendEachForMulticast({
+        tokens,
+        notification: {
+          title: String(title),
+          body: String(messageBody),
+        },
+        data: {
+          senderId: String(senderId),
+          url: senderId ? `/?chat=${encodeURIComponent(String(senderId))}` : "/",
+        },
+        android: {
+          priority: "high",
+          notification: {
+            channelId: "messages_high",
+            sound: "default",
           },
-        });
+        },
+      });
 
-        fcmSent = batchRes.successCount;
+      fcmSent = fcmRes.successCount;
 
-        // 清理已失效的裝置 Token
-        const invalidTokens: string[] = [];
-        batchRes.responses.forEach((resp, idx) => {
-          if (!resp.success) {
-            const code = resp.error?.code || "";
-            if (
-              code.includes("registration-token-not-registered") ||
-              code.includes("invalid-argument")
-            ) {
-              invalidTokens.push(tokens[idx]);
-            }
+      const invalidTokens: string[] = [];
+      fcmRes.responses.forEach((resp, idx) => {
+        if (!resp.success) {
+          const code = resp.error?.code || "";
+          if (
+            code === "messaging/registration-token-not-registered" ||
+            code === "messaging/invalid-registration-token"
+          ) {
+            invalidTokens.push(tokens[idx]);
           }
-        });
-        if (invalidTokens.length > 0) {
-          await supabase.from("fcm_tokens").delete().in("token", invalidTokens);
         }
+      });
+
+      if (invalidTokens.length > 0) {
+        await supabase
+          .from("fcm_tokens")
+          .delete()
+          .in("token", invalidTokens);
       }
     }
 
-    // 2. 保留網頁版 Web Push 推播
-    const publicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
-    const privateKey = process.env.VAPID_PRIVATE_KEY;
-    const subject = process.env.VAPID_SUBJECT || "mailto:admin@example.com";
+    // 2. 同步發送網頁版 Web Push 推播（保留雙軌支援）
+    const vapidPublic = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
+    const vapidPrivate = process.env.VAPID_PRIVATE_KEY;
 
-    if (publicKey && privateKey) {
-      webpush.setVapidDetails(subject, publicKey, privateKey);
-      const { data: subRows } = await supabase
-        .from("push_subscriptions")
-        .select("*")
-        .eq("user_id", receiverId);
-
-      const notificationPayload = JSON.stringify({
-        title,
-        body,
-        tag,
-        senderId,
-        icon: "/icon-192.png",
-      });
-
-      await Promise.all(
-        (subRows || []).map(async (row: Record<string, unknown>) => {
-          const sub = row.subscription
-            ? typeof row.subscription === "string"
-              ? JSON.parse(row.subscription)
-              : row.subscription
-            : row.endpoint && row.p256dh && row.auth
-            ? {
-                endpoint: row.endpoint,
-                keys: { p256dh: row.p256dh, auth: row.auth },
-              }
-            : null;
-
-          if (!sub?.endpoint) return;
-          try {
-            await webpush.sendNotification(sub, notificationPayload, {
-              TTL: 86400,
-              urgency: "high",
-            });
-            webSent += 1;
-          } catch (err: unknown) {
-            const statusCode =
-              typeof err === "object" && err !== null && "statusCode" in err
-                ? Number((err as { statusCode?: number }).statusCode)
-                : 0;
-            if (statusCode === 404 || statusCode === 410) {
-              await supabase
-                .from("push_subscriptions")
-                .delete()
-                .eq("endpoint", sub.endpoint);
-            }
-          }
-        })
+    if (vapidPublic && vapidPrivate) {
+      webpush.setVapidDetails(
+        "mailto:support@minimessage.app",
+        vapidPublic,
+        vapidPrivate
       );
+
+      const { data: webSubs } = await supabase
+        .from("push_subscriptions")
+        .select("id, subscription")
+        .eq("user_id", targetUserId);
+
+      if (webSubs && webSubs.length > 0) {
+        const payload = JSON.stringify({
+          title: String(title),
+          body: String(messageBody),
+          senderId: String(senderId),
+          url: senderId ? `/?chat=${encodeURIComponent(String(senderId))}` : "/",
+        });
+
+        await Promise.all(
+          webSubs.map(async (row: { id: string; subscription: unknown }) => {
+            try {
+              await webpush.sendNotification(
+                row.subscription as webpush.PushSubscription,
+                payload
+              );
+              webSent += 1;
+            } catch (err: unknown) {
+              const statusCode =
+                typeof err === "object" && err !== null && "statusCode" in err
+                  ? Number((err as { statusCode?: number }).statusCode)
+                  : 0;
+              if (statusCode === 404 || statusCode === 410) {
+                await supabase
+                  .from("push_subscriptions")
+                  .delete()
+                  .eq("id", row.id);
+              }
+            }
+          })
+        );
+      }
     }
 
     console.log(`[push/send] FCM 成功: ${fcmSent}, WebPush 成功: ${webSent}`);
     return NextResponse.json({ ok: true, fcmSent, webSent });
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "推播發生未知錯誤";
-    console.error("[push/send] 例外:", message);
-    return NextResponse.json({ error: message }, { status: 500 });
+  } catch (error) {
+    console.error("[push/send] 例外錯誤:", error);
+    return NextResponse.json(
+      { error: "Internal push send error" },
+      { status: 500 }
+    );
   }
 }
