@@ -37,7 +37,7 @@ jobs:
           pip install --quiet pillow
           python3 - << 'EOF'
           import glob, os, re, shutil, subprocess
-          from PIL import Image, ImageDraw
+          from PIL import Image
 
           target = os.environ.get("APP_ICON_PATH", "public/icon.svg").strip()
           icon_src = target if os.path.exists(target) else None
@@ -53,24 +53,18 @@ jobs:
 
           base_png = "/tmp/icon_512.png"
           raw_img = None
-          used_real_icon = False
 
-          def render_svg_with_chrome(svg_markup, out_png, auto_fit_bbox=True):
+          def render_svg_with_chrome(svg_markup, out_png, force_pink_stroke=False):
               if os.path.exists(out_png):
                   os.remove(out_png)
-              fit_js = """
-              window.addEventListener('load', () => {
-                try {
-                  const svg = document.querySelector('svg');
-                  if (!svg) return;
-                  const b = svg.getBBox();
-                  if (b && b.width > 0 && b.height > 0) {
-                    const pad = Math.max(b.width, b.height) * 0.04;
-                    svg.setAttribute('viewBox', `${b.x - pad} ${b.y - pad} ${b.width + pad * 2} ${b.height + pad * 2}`);
-                  }
-                } catch (e) {}
-              });
-              """ if auto_fit_bbox else ""
+              fallback_css = """
+              svg path:not([fill]), svg circle:not([fill]), svg rect:not([fill]), svg ellipse:not([fill]) {
+                fill: none !important;
+              }
+              svg path:not([stroke]), svg circle:not([stroke]), svg rect:not([stroke]), svg ellipse:not([stroke]) {
+                stroke: #f472b6 !important;
+              }
+              """ if force_pink_stroke else ""
 
               html_path = "/tmp/render_icon.html"
               html_content = f"""<!DOCTYPE html>
@@ -84,7 +78,7 @@ jobs:
                   height: 512px;
                   overflow: hidden;
                   background: transparent;
-                  color: #ffffff;
+                  color: #f472b6;
                   display: flex;
                   align-items: center;
                   justify-content: center;
@@ -93,16 +87,11 @@ jobs:
                   width: 512px !important;
                   height: 512px !important;
                   display: block !important;
-                  opacity: 1 !important;
-                  visibility: visible !important;
                 }}
-                svg, svg * {{
-                  animation: none !important;
-                  transition: none !important;
-                }}
+                {fallback_css}
               </style>
               </head>
-              <body>{svg_markup}<script>{fit_js}</script></body>
+              <body>{svg_markup}</body>
               </html>"""
               open(html_path, "w", encoding="utf-8").write(html_content)
 
@@ -127,98 +116,58 @@ jobs:
               return None
 
           if icon_src and os.path.exists(icon_src):
-              print(f"Found icon file: {icon_src}")
               raw_bytes = open(icon_src, "rb").read()
-
               try:
                   raw_img = Image.open(icon_src).convert("RGBA")
-                  used_real_icon = True
-                  print("Loaded raster image directly.")
               except Exception:
-                  pass
-
-              if raw_img is None:
-                  if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")):
-                      text = raw_bytes.decode("utf-16", errors="replace").strip()
-                  else:
-                      text = raw_bytes.decode("utf-8-sig", errors="replace").strip()
-
-                  print("--- BEGIN icon.svg PREVIEW ---")
-                  print(text[:1500])
-                  print("--- END icon.svg PREVIEW ---")
-
+                  text = raw_bytes.decode("utf-8-sig", errors="replace").strip()
                   svg_match = re.search(r"<svg\b[\s\S]*?</svg>", text, flags=re.IGNORECASE)
-                  svg_text = svg_match.group(0) if svg_match else re.sub(r"<\?xml[^>]*\?>", "", text).strip()
-
-                  if "<svg" in svg_text.lower():
+                  if svg_match:
+                      svg_text = svg_match.group(0)
                       if "xmlns=" not in svg_text.split(">")[0]:
                           svg_text = re.sub(r"<svg\b", '<svg xmlns="http://www.w3.org/2000/svg"', svg_text, count=1, flags=re.IGNORECASE)
-
-                      jsx_attrs = {
-                          "strokeWidth": "stroke-width",
-                          "strokeLinecap": "stroke-linecap",
-                          "strokeLinejoin": "stroke-linejoin",
-                          "fillRule": "fill-rule",
-                          "clipRule": "clip-rule",
-                          "stopColor": "stop-color",
-                          "stopOpacity": "stop-opacity",
-                          "strokeMiterlimit": "stroke-miterlimit",
-                          "strokeDasharray": "stroke-dasharray",
-                          "strokeDashoffset": "stroke-dashoffset",
-                      }
-                      for k, v in jsx_attrs.items():
-                          svg_text = re.sub(rf"\b{k}=", f"{v}=", svg_text)
-
-                      svg_text = re.sub(r"var\(--[^)]+\)", "#f472b6", svg_text)
-
-                      # 優先保留原始 viewBox 渲染
-                      raw_img = render_svg_with_chrome(svg_text, base_png, auto_fit_bbox=False)
-
-                      # 若因 viewBox 偏移導致透明，改用 getBBox 自動對齊圖形邊界
+                      raw_img = render_svg_with_chrome(svg_text, base_png, force_pink_stroke=False)
                       if raw_img is None:
-                          print("Retrying with automatic getBBox viewBox alignment...")
-                          raw_img = render_svg_with_chrome(svg_text, base_png, auto_fit_bbox=True)
+                          raw_img = render_svg_with_chrome(svg_text, base_png, force_pink_stroke=True)
 
-                      # 若仍因異常 clip-path / mask 導致透明，移除遮罩屬性後再試一次
-                      if raw_img is None:
-                          print("Retrying after stripping clip-path and mask attributes...")
-                          no_clip_svg = re.sub(r'\s(?:clip-path|mask)=["\'][^"\']*["\']', "", svg_text, flags=re.IGNORECASE)
-                          raw_img = render_svg_with_chrome(no_clip_svg, base_png, auto_fit_bbox=True)
-
-                      if raw_img is not None:
-                          used_real_icon = True
-
+          # 若 icon.svg 為空或僅有透明內容，渲染與登入畫面完全一致的漸層圓角方框＋空心對話氣泡
           if raw_img is None or raw_img.getbbox() is None:
-              print("WARNING: Falling back to built-in Mini Message icon because icon.svg rendered empty.")
-              raw_img = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
-              draw = ImageDraw.Draw(raw_img)
-              draw.rounded_rectangle([56, 56, 456, 456], radius=108, fill=(219, 39, 119, 255))
-              draw.rounded_rectangle([72, 72, 440, 440], radius=94, fill=(11, 10, 16, 255))
-              draw.ellipse([136, 144, 376, 356], fill=(244, 114, 182, 255))
-              draw.polygon([(176, 326), (144, 384), (222, 348)], fill=(244, 114, 182, 255))
-              for cx in (208, 256, 304):
-                  draw.ellipse([cx - 14, 236, cx + 14, 264], fill=(11, 10, 16, 255))
+              print("Rendering exact Mini Message login logo SVG.")
+              exact_logo_svg = """
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="512" height="512">
+                <defs>
+                  <linearGradient id="mmGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stop-color="#ec4899" />
+                    <stop offset="55%" stop-color="#d946ef" />
+                    <stop offset="100%" stop-color="#9333ea" />
+                  </linearGradient>
+                  <filter id="mmGlow" x="-20%" y="-20%" width="140%" height="140%">
+                    <feDropShadow dx="0" dy="0" stdDeviation="1.6" flood-color="#ec4899" flood-opacity="0.45" />
+                  </filter>
+                </defs>
+                <rect x="4" y="4" width="40" height="40" rx="11" fill="#120f1c" stroke="url(#mmGrad)" stroke-width="2.2" filter="url(#mmGlow)" />
+                <g transform="translate(12, 12)">
+                  <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" fill="none" stroke="#f472b6" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
+                </g>
+              </svg>
+              """
+              raw_img = render_svg_with_chrome(exact_logo_svg, base_png, force_pink_stroke=False)
 
+          bg_color = (11, 10, 16, 255)
+
+          # 自適應前景（預留安全邊距，確保任何手機桌面的圓角/圓形裁切都不會切到漸層外框）
           fg_canvas = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
           fg_scaled = raw_img.copy()
-          fg_scaled.thumbnail((360, 360), Image.LANCZOS)
+          fg_scaled.thumbnail((340, 340), Image.LANCZOS)
           fg_offset = ((512 - fg_scaled.width) // 2, (512 - fg_scaled.height) // 2)
           fg_canvas.paste(fg_scaled, fg_offset, fg_scaled)
 
-          bg_color = (11, 10, 16, 255)
-          full_canvas = Image.new("RGBA", (512, 512), bg_color)
-          full_scaled = raw_img.copy()
-          corners = [
-              raw_img.getpixel((4, 4))[3],
-              raw_img.getpixel((raw_img.width - 5, 4))[3],
-              raw_img.getpixel((4, raw_img.height - 5))[3],
-              raw_img.getpixel((raw_img.width - 5, raw_img.height - 5))[3],
-          ]
-          has_opaque_bg = all(a > 200 for a in corners)
-          target_box = (512, 512) if has_opaque_bg else (384, 384)
-          full_scaled.thumbnail(target_box, Image.LANCZOS)
-          full_offset = ((512 - full_scaled.width) // 2, (512 - full_scaled.height) // 2)
-          full_canvas.paste(full_scaled, full_offset, full_scaled)
+          # 傳統圓角/方形圖示
+          legacy_canvas = Image.new("RGBA", (512, 512), bg_color)
+          legacy_scaled = raw_img.copy()
+          legacy_scaled.thumbnail((430, 430), Image.LANCZOS)
+          legacy_offset = ((512 - legacy_scaled.width) // 2, (512 - legacy_scaled.height) // 2)
+          legacy_canvas.paste(legacy_scaled, legacy_offset, legacy_scaled)
 
           res_dir = "android/app/src/main/res"
           densities = {
@@ -232,11 +181,11 @@ jobs:
           for folder, (legacy_size, adaptive_size) in densities.items():
               out_dir = os.path.join(res_dir, folder)
               os.makedirs(out_dir, exist_ok=True)
-              legacy_img = full_canvas.resize((legacy_size, legacy_size), Image.LANCZOS)
+              legacy_img = legacy_canvas.resize((legacy_size, legacy_size), Image.LANCZOS)
               legacy_img.save(os.path.join(out_dir, "ic_launcher.png"), "PNG")
               legacy_img.save(os.path.join(out_dir, "ic_launcher_round.png"), "PNG")
 
-              fg_out = (full_canvas if has_opaque_bg else fg_canvas).resize((adaptive_size, adaptive_size), Image.LANCZOS)
+              fg_out = fg_canvas.resize((adaptive_size, adaptive_size), Image.LANCZOS)
               fg_out.save(os.path.join(out_dir, "ic_launcher_foreground.png"), "PNG")
 
           values_dir = os.path.join(res_dir, "values")
@@ -256,10 +205,7 @@ jobs:
               with open(os.path.join(anydpi_dir, xml_name), "w", encoding="utf-8") as f:
                   f.write(adaptive_xml)
 
-          if used_real_icon:
-              print(f"Successfully generated Android icons from {icon_src}")
-          else:
-              print("Generated fallback Android icons.")
+          print("Successfully generated Mini Message Android icons.")
           EOF
 
       - name: Preserve original system back-button navigation
