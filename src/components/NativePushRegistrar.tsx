@@ -10,36 +10,36 @@ interface NativePushRegistrarProps {
 }
 
 export default function NativePushRegistrar({ userId }: NativePushRegistrarProps) {
-  const [diagBanner, setDiagBanner] = useState<{
+  const [statusBanner, setStatusBanner] = useState<{
     text: string;
-    isError: boolean;
+    tone: "info" | "success" | "error";
   } | null>(null);
 
   useEffect(() => {
     if (!userId) return;
 
+    const platform = Capacitor.getPlatform();
     const isNative = Capacitor.isNativePlatform();
-    if (!isNative) return;
+
+    if (!isNative) {
+      setStatusBanner({
+        text: `FCM 狀態：目前為網頁環境 (${platform})，未啟用原生推播`,
+        tone: "info",
+      });
+      return;
+    }
 
     let cancelled = false;
-    let hideTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const showStatus = (text: string, isError = false) => {
-      if (cancelled) return;
-      setDiagBanner({ text, isError });
-      if (hideTimer) clearTimeout(hideTimer);
-      if (!isError) {
-        hideTimer = setTimeout(() => {
-          setDiagBanner(null);
-        }, 6000);
-      }
-    };
+    let doneTimer: ReturnType<typeof setTimeout> | null = null;
 
     const setupNativePush = async () => {
       try {
-        showStatus("FCM 診斷：正在檢查原生推播權限...");
+        setStatusBanner({
+          text: "FCM 進度 1/3：正在建立高優先級通知頻道...",
+          tone: "info",
+        });
 
-        if (Capacitor.getPlatform() === "android") {
+        if (platform === "android") {
           await PushNotifications.createChannel({
             id: "messages_high",
             name: "即時訊息通知",
@@ -56,10 +56,12 @@ export default function NativePushRegistrar({ userId }: NativePushRegistrarProps
           permStatus = await PushNotifications.requestPermissions();
         }
         if (permStatus.receive !== "granted") {
-          showStatus(
-            `FCM 權限未開啟 (${permStatus.receive})，請至手機設定允許通知`,
-            true
-          );
+          if (!cancelled) {
+            setStatusBanner({
+              text: `FCM 錯誤：手機系統未允許通知權限 (${permStatus.receive})，請長按 App 圖示 → 應用程式資訊 → 通知開啟`,
+              tone: "error",
+            });
+          }
           return;
         }
 
@@ -67,31 +69,49 @@ export default function NativePushRegistrar({ userId }: NativePushRegistrarProps
 
         await PushNotifications.addListener("registration", async (token) => {
           if (cancelled || !token.value) return;
-          showStatus("FCM 診斷：已取得裝置 Token，正在寫入資料庫...");
+          setStatusBanner({
+            text: "FCM 進度 3/3：已取得 Token，正在寫入 Supabase...",
+            tone: "info",
+          });
 
           const { error } = await supabase.from("fcm_tokens").upsert(
             {
               user_id: userId,
               token: token.value,
-              platform: Capacitor.getPlatform(),
+              platform,
               updated_at: new Date().toISOString(),
             } as never,
             { onConflict: "token" }
           );
 
+          if (cancelled) return;
+
           if (error) {
-            showStatus(`FCM 寫入資料庫失敗：${error.message}`, true);
+            setStatusBanner({
+              text: `FCM 寫入資料庫失敗：${error.message}`,
+              tone: "error",
+            });
           } else {
-            showStatus("FCM 原生推播已就緒（Token 已寫入）", false);
+            setStatusBanner({
+              text: "FCM Token 已成功寫入資料庫（點此關閉）",
+              tone: "success",
+            });
+            doneTimer = setTimeout(() => {
+              setStatusBanner(null);
+            }, 10000);
           }
         });
 
         await PushNotifications.addListener("registrationError", (err) => {
+          if (cancelled) return;
           const detail =
             typeof err === "object" && err !== null && "error" in err
               ? String((err as { error?: unknown }).error)
               : JSON.stringify(err);
-          showStatus(`Firebase 註冊失敗：${detail}`, true);
+          setStatusBanner({
+            text: `Firebase 註冊失敗：${detail}`,
+            tone: "error",
+          });
         });
 
         await PushNotifications.addListener(
@@ -104,11 +124,19 @@ export default function NativePushRegistrar({ userId }: NativePushRegistrarProps
           }
         );
 
-        showStatus("FCM 診斷：正在向 Firebase 請求 Token...");
+        setStatusBanner({
+          text: "FCM 進度 2/3：已向 Firebase 請求 Token，等待回傳...",
+          tone: "info",
+        });
         await PushNotifications.register();
       } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        showStatus(`FCM 初始化例外：${msg}`, true);
+        if (!cancelled) {
+          const msg = error instanceof Error ? error.message : String(error);
+          setStatusBanner({
+            text: `FCM 初始化例外：${msg}`,
+            tone: "error",
+          });
+        }
       }
     };
 
@@ -116,22 +144,25 @@ export default function NativePushRegistrar({ userId }: NativePushRegistrarProps
 
     return () => {
       cancelled = true;
-      if (hideTimer) clearTimeout(hideTimer);
+      if (doneTimer) clearTimeout(doneTimer);
     };
   }, [userId]);
 
-  if (!diagBanner) return null;
+  if (!statusBanner) return null;
+
+  const toneClass =
+    statusBanner.tone === "error"
+      ? "border-rose-500/60 bg-rose-950/95 text-rose-100"
+      : statusBanner.tone === "success"
+      ? "border-emerald-400/50 bg-emerald-950/95 text-emerald-100"
+      : "border-pink-400/50 bg-[#14101c]/95 text-pink-100";
 
   return (
     <div
-      onClick={() => setDiagBanner(null)}
-      className={`fixed bottom-4 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 cursor-pointer rounded-2xl border px-3.5 py-2.5 text-xs font-medium shadow-lg backdrop-blur-md ${
-        diagBanner.isError
-          ? "border-rose-500/50 bg-rose-950/90 text-rose-100"
-          : "border-pink-400/40 bg-[#14101c]/90 text-pink-100"
-      }`}
+      onClick={() => setStatusBanner(null)}
+      className={`fixed bottom-4 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 cursor-pointer rounded-2xl border px-3.5 py-2.5 text-xs font-medium shadow-xl backdrop-blur-md ${toneClass}`}
     >
-      {diagBanner.text}
+      {statusBanner.text}
     </div>
   );
 }
