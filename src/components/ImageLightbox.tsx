@@ -1,13 +1,20 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, Download, Minus, Plus, X } from "lucide-react";
 
 interface ImageLightboxProps {
-  src: string | null;
+  images: string[];
+  initialIndex?: number;
   onClose: () => void;
 }
 
-export default function ImageLightbox({ src, onClose }: ImageLightboxProps) {
+export default function ImageLightbox({
+  images,
+  initialIndex = 0,
+  onClose,
+}: ImageLightboxProps) {
+  const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [saving, setSaving] = useState(false);
@@ -16,23 +23,71 @@ export default function ImageLightbox({ src, onClose }: ImageLightboxProps) {
   const draggingRef = useRef(false);
   const startPosRef = useRef({ x: 0, y: 0 });
   const lastTapRef = useRef(0);
+  const pushedHistoryRef = useRef(false);
+
+  const isOpen = images.length > 0;
+  const safeIndex = Math.min(Math.max(0, currentIndex), Math.max(0, images.length - 1));
+  const currentSrc = isOpen ? images[safeIndex] : null;
+
+  useEffect(() => {
+    setCurrentIndex(initialIndex);
+  }, [initialIndex, images]);
 
   useEffect(() => {
     setScale(1);
     setOffset({ x: 0, y: 0 });
     setStatusText(null);
-  }, [src]);
+  }, [currentSrc]);
 
+  // 攔截手機系統返回鍵（popstate），避免直接退出聊天室
   useEffect(() => {
-    if (!src) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [src, onClose]);
+    if (!isOpen || typeof window === "undefined") return;
 
-  if (!src) return null;
+    try {
+      window.history.pushState({ miniMsgLightbox: true }, "", window.location.href);
+      pushedHistoryRef.current = true;
+    } catch {
+      pushedHistoryRef.current = false;
+    }
+
+    const handlePopState = (e: PopStateEvent) => {
+      e.stopImmediatePropagation();
+      pushedHistoryRef.current = false;
+      onClose();
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (pushedHistoryRef.current) {
+          window.history.back();
+        } else {
+          onClose();
+        }
+      } else if (e.key === "ArrowLeft" && images.length > 1) {
+        setCurrentIndex((prev) => (prev - 1 + images.length) % images.length);
+      } else if (e.key === "ArrowRight" && images.length > 1) {
+        setCurrentIndex((prev) => (prev + 1) % images.length);
+      }
+    };
+
+    window.addEventListener("popstate", handlePopState, true);
+    window.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      window.removeEventListener("popstate", handlePopState, true);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isOpen, images.length, onClose]);
+
+  const handleRequestClose = useCallback(() => {
+    if (typeof window !== "undefined" && pushedHistoryRef.current) {
+      window.history.back();
+    } else {
+      onClose();
+    }
+  }, [onClose]);
+
+  if (!isOpen || !currentSrc) return null;
 
   const updateZoom = (nextScale: number) => {
     const clamped = Math.min(3.5, Math.max(1, Number(nextScale.toFixed(2))));
@@ -72,12 +127,12 @@ export default function ImageLightbox({ src, onClose }: ImageLightboxProps) {
   };
 
   const handleSaveToAlbum = async () => {
-    if (!src || saving) return;
+    if (!currentSrc || saving) return;
     setSaving(true);
     setStatusText(null);
 
     try {
-      const response = await fetch(src, { mode: "cors" });
+      const response = await fetch(currentSrc, { mode: "cors" });
       if (!response.ok) throw new Error("無法取得圖片檔案");
 
       const blob = await response.blob();
@@ -85,10 +140,10 @@ export default function ImageLightbox({ src, onClose }: ImageLightboxProps) {
       const ext = mime.includes("png")
         ? "png"
         : mime.includes("webp")
-          ? "webp"
-          : mime.includes("gif")
-            ? "gif"
-            : "jpg";
+        ? "webp"
+        : mime.includes("gif")
+        ? "gif"
+        : "jpg";
       const fileName = `MiniMessage_${Date.now()}.${ext}`;
       const file = new File([blob], fileName, { type: mime });
 
@@ -130,35 +185,36 @@ export default function ImageLightbox({ src, onClose }: ImageLightboxProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col bg-black/95 select-none"
-      onClick={onClose}
+      className="fixed inset-0 z-50 flex flex-col bg-black/95 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] select-none"
+      onClick={handleRequestClose}
     >
       {/* 頂部操作列 */}
       <div
-        className="flex items-center justify-between px-4 pt-10 pb-3 bg-gradient-to-b from-black/80 to-transparent z-10"
+        className="z-10 flex items-center justify-between bg-gradient-to-b from-black/80 to-transparent px-4 py-3"
         onClick={(e) => e.stopPropagation()}
       >
         <button
           type="button"
-          onClick={onClose}
-          className="px-3.5 py-2 rounded-full bg-white/15 text-white text-sm font-medium active:bg-white/25"
+          onClick={handleRequestClose}
+          className="inline-flex items-center gap-1 rounded-full bg-white/15 px-3.5 py-2 text-xs font-semibold text-white active:bg-white/25"
         >
-          ✕ 關閉
+          <X className="h-4 w-4" />
+          <span>關閉</span>
         </button>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => updateZoom(scale - 0.5)}
             disabled={scale <= 1}
-            className="w-9 h-9 rounded-full bg-white/15 text-white text-base font-bold disabled:opacity-40"
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-white/15 text-white disabled:opacity-40"
           >
-            −
+            <Minus className="h-4 w-4" />
           </button>
           <button
             type="button"
             onClick={() => updateZoom(scale > 1 ? 1 : 2)}
-            className="px-2.5 py-1.5 rounded-full bg-white/10 text-white/90 text-xs"
+            className="rounded-full bg-white/10 px-2.5 py-1 text-xs font-medium text-white/90"
           >
             {Math.round(scale * 100)}%
           </button>
@@ -166,9 +222,9 @@ export default function ImageLightbox({ src, onClose }: ImageLightboxProps) {
             type="button"
             onClick={() => updateZoom(scale + 0.5)}
             disabled={scale >= 3.5}
-            className="w-9 h-9 rounded-full bg-white/15 text-white text-base font-bold disabled:opacity-40"
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-white/15 text-white disabled:opacity-40"
           >
-            +
+            <Plus className="h-4 w-4" />
           </button>
         </div>
 
@@ -176,19 +232,33 @@ export default function ImageLightbox({ src, onClose }: ImageLightboxProps) {
           type="button"
           onClick={handleSaveToAlbum}
           disabled={saving}
-          className="px-4 py-2 rounded-full bg-gradient-to-r from-pink-500 to-purple-600 text-white text-sm font-medium shadow-lg active:opacity-85 disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#db2777] to-[#9333ea] px-4 py-2 text-xs font-bold text-white shadow-lg active:opacity-85 disabled:opacity-50"
         >
-          {saving ? "處理中..." : "儲存相簿"}
+          <Download className="h-3.5 w-3.5" />
+          <span>{saving ? "處理中..." : "儲存相簿"}</span>
         </button>
       </div>
 
       {/* 中央可縮放圖片區 */}
       <div
-        className="flex-1 flex items-center justify-center overflow-hidden p-3"
-        onClick={onClose}
+        className="relative flex flex-1 items-center justify-center overflow-hidden p-3"
+        onClick={handleRequestClose}
       >
+        {images.length > 1 && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setCurrentIndex((prev) => (prev - 1 + images.length) % images.length);
+            }}
+            className="absolute left-3 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white active:bg-white/25"
+          >
+            <ChevronLeft className="h-5 w-5" />
+          </button>
+        )}
+
         <img
-          src={src}
+          src={currentSrc}
           alt="放大預覽"
           onClick={(e) => {
             e.stopPropagation();
@@ -201,19 +271,34 @@ export default function ImageLightbox({ src, onClose }: ImageLightboxProps) {
             transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${scale})`,
             transition: draggingRef.current ? "none" : "transform 0.2s ease-out",
           }}
-          className="max-h-full max-w-full object-contain rounded-lg"
+          className="max-h-full max-w-full rounded-lg object-contain"
         />
+
+        {images.length > 1 && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setCurrentIndex((prev) => (prev + 1) % images.length);
+            }}
+            className="absolute right-3 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white active:bg-white/25"
+          >
+            <ChevronRight className="h-5 w-5" />
+          </button>
+        )}
       </div>
 
-      {/* 底部操作提示 */}
+      {/* 底部狀態提示 */}
       <div
-        className="pb-8 pt-2 text-center text-xs text-white/60"
+        className="pb-4 pt-2 text-center text-xs text-white/65"
         onClick={(e) => e.stopPropagation()}
       >
         {statusText ? (
-          <span className="px-3 py-1 rounded-full bg-white/15 text-white">
+          <span className="rounded-full bg-white/15 px-3 py-1 text-white">
             {statusText}
           </span>
+        ) : images.length > 1 ? (
+          `${safeIndex + 1} / ${images.length} ・雙擊放大・點右上角「儲存相簿」`
         ) : (
           "雙擊圖片可放大檢視・點右上角「儲存相簿」可存至手機"
         )}
