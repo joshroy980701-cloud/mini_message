@@ -1,9 +1,6 @@
 "use client";
 
 import { useEffect } from "react";
-import { Capacitor } from "@capacitor/core";
-import { PushNotifications } from "@capacitor/push-notifications";
-import { supabase } from "@/lib/supabase";
 
 interface NativePushRegistrarProps {
   userId?: string | null;
@@ -11,13 +8,18 @@ interface NativePushRegistrarProps {
 
 export default function NativePushRegistrar({ userId }: NativePushRegistrarProps) {
   useEffect(() => {
-    if (!userId || !Capacitor.isNativePlatform()) return;
+    if (!userId || typeof window === "undefined") return;
 
     let cancelled = false;
 
     const setupNativePush = async () => {
       try {
+        const { Capacitor } = await import("@capacitor/core");
+        if (!Capacitor.isNativePlatform() || cancelled) return;
+
         const platform = Capacitor.getPlatform();
+        const { PushNotifications } = await import("@capacitor/push-notifications");
+        const { supabase } = await import("@/lib/supabase");
 
         if (platform === "android") {
           await PushNotifications.createChannel({
@@ -68,7 +70,6 @@ export default function NativePushRegistrar({ userId }: NativePushRegistrarProps
       }
     };
 
-    // 延後執行，讓首頁 UI 與訊息清單優先完成渲染與網路請求
     const bootTimer = setTimeout(() => {
       void setupNativePush();
     }, 1200);
