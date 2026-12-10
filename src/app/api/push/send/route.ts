@@ -39,7 +39,8 @@ export async function POST(req: Request) {
     const targetUserId = body.receiverId || body.recipientId || body.userId;
     const senderId = body.senderId || "";
     const title = body.title || body.senderName || "新訊息";
-    const messageBody = body.body || body.message || body.content || "你有一則新訊息";
+    const messageBody =
+      body.body || body.message || body.content || "你有一則新訊息";
 
     if (!targetUserId) {
       return NextResponse.json(
@@ -64,7 +65,7 @@ export async function POST(req: Request) {
     let fcmSent = 0;
     let webSent = 0;
 
-    // 1. 發送 Android / iOS 原生 FCM 高優先級推播
+    // 1. 發送 Android / iOS 原生 FCM 高優先級推播（每則帶入獨立 tag 與震動時序）
     const messaging = getFirebaseMessaging();
     const { data: fcmRows } = await supabase
       .from("fcm_tokens")
@@ -76,6 +77,10 @@ export async function POST(req: Request) {
       .filter((t): t is string => Boolean(t));
 
     if (messaging && tokens.length > 0) {
+      const uniqueTag = `msg_${Date.now()}_${Math.random()
+        .toString(36)
+        .slice(2, 7)}`;
+
       const fcmRes = await messaging.sendEachForMulticast({
         tokens,
         notification: {
@@ -84,13 +89,19 @@ export async function POST(req: Request) {
         },
         data: {
           senderId: String(senderId),
-          url: senderId ? `/?chat=${encodeURIComponent(String(senderId))}` : "/",
+          tag: uniqueTag,
+          url: senderId
+            ? `/?chat=${encodeURIComponent(String(senderId))}`
+            : "/",
         },
         android: {
           priority: "high",
           notification: {
             channelId: "messages_high",
+            tag: uniqueTag,
             sound: "default",
+            defaultVibrateTimings: false,
+            vibrateTimingsMillis: [0, 220, 100, 220],
           },
         },
       });
@@ -139,7 +150,9 @@ export async function POST(req: Request) {
           title: String(title),
           body: String(messageBody),
           senderId: String(senderId),
-          url: senderId ? `/?chat=${encodeURIComponent(String(senderId))}` : "/",
+          url: senderId
+            ? `/?chat=${encodeURIComponent(String(senderId))}`
+            : "/",
         });
 
         await Promise.all(
