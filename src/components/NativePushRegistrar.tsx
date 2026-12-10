@@ -39,7 +39,7 @@ export default function NativePushRegistrar({ userId }: NativePushRegistrarProps
 
         await PushNotifications.addListener("registration", async (token) => {
           if (cancelled || !token.value) return;
-          await supabase.from("fcm_tokens").upsert(
+          const { error } = await supabase.from("fcm_tokens").upsert(
             {
               user_id: userId,
               token: token.value,
@@ -48,11 +48,24 @@ export default function NativePushRegistrar({ userId }: NativePushRegistrarProps
             } as never,
             { onConflict: "token" }
           );
+          if (error) {
+            console.error("[FCM] 寫入 fcm_tokens 失敗:", error.message);
+          }
         });
 
         await PushNotifications.addListener("registrationError", (err) => {
           console.error("[FCM] 原生推播註冊失敗:", err);
         });
+
+        await PushNotifications.addListener(
+          "pushNotificationActionPerformed",
+          (action) => {
+            const senderId = action.notification.data?.senderId;
+            if (senderId && typeof window !== "undefined") {
+              window.location.href = `/?chat=${encodeURIComponent(String(senderId))}`;
+            }
+          }
+        );
 
         await PushNotifications.register();
       } catch (error) {
