@@ -7,6 +7,7 @@ const config: CapacitorConfig = {
   server: {
     url: "https://minimessage.vercel.app/",
     cleartext: false,
+    allowNavigation: ["*.vercel.app"],
   },
   plugins: {
     PushNotifications: {
