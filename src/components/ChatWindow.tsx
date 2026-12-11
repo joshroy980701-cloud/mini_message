@@ -154,6 +154,27 @@ function summarizeMessage(msg?: ChatMessage | null): string {
   return msg.content?.trim() || "訊息";
 }
 
+function renderTextWithLinks(content?: string | null) {
+  if (!content) return null;
+  const parts = content.split(/(https?:\/\/[^\s]+)/g);
+  return parts.map((part, idx) =>
+    /^https?:\/\/[^\s]+$/.test(part) ? (
+      <a
+        key={idx}
+        href={part}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={(e) => e.stopPropagation()}
+        className="underline decoration-white/65 underline-offset-2 [overflow-wrap:anywhere]"
+      >
+        {part}
+      </a>
+    ) : (
+      <span key={idx}>{part}</span>
+    )
+  );
+}
+
 function formatIgCenterTimestamp(isoString: string): string {
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) return "";
@@ -1140,10 +1161,10 @@ export default function ChatWindow({
                     <div
                       ref={(el) => { if (el) rowContentRefs.current.set(msg.id, el); else rowContentRefs.current.delete(msg.id); }}
                       style={{ transform: "translate3d(0, 0, 0)", willChange: "transform" }}
-                      className={`group flex items-end gap-2 ${isMine ? "justify-end" : "justify-start"}`}
+                      className={`group flex min-w-0 items-end gap-2 ${isMine ? "justify-end" : "justify-start"}`}
                     >
                       {!isMine && <Avatar username={safeReceiverName} avatarUrl={receiver?.avatar_url} size="sm" />}
-                      <div className={`flex max-w-[76%] flex-col ${isMine ? "items-end" : "items-start"}`}>
+                      <div className={`flex min-w-0 max-w-[76%] flex-col ${isMine ? "items-end" : "items-start"}`}>
                         {msg.reply_to_id && (
                           <button type="button" onClick={() => scrollToMessageById(msg.reply_to_id!)} className="jp-spring jp-glass-card mb-1.5 max-w-full rounded-2xl px-3 py-1.5 text-left text-[11px] text-[#b4adc2]">
                             <span className="block text-[10px] font-medium text-[#f9a8d4]">
@@ -1153,7 +1174,7 @@ export default function ChatWindow({
                           </button>
                         )}
 
-                        <div className="relative">
+                        <div className="relative max-w-full">
                           {heartBurstMsgId === msg.id && (
                             <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
                               <span className="absolute h-14 w-14 animate-ping rounded-full bg-rose-500/40" />
@@ -1187,20 +1208,23 @@ export default function ChatWindow({
                               <img src={msg.file_url} alt={msg.file_name || "圖片"} loading="lazy" decoding="async" className="max-h-64 max-w-full rounded-[18px] object-contain" />
                             </button>
                           ) : (
-                            <div style={NO_SELECT_STYLE} className={`jp-spring select-none rounded-[22px] px-4 py-2.5 leading-snug break-words ${fontSizeClass} ${isMine ? "jp-bubble-mine text-white" : "jp-bubble-other text-[#f5f3fa]"}`}>
-                              {msg.content}
+                            <div
+                              style={NO_SELECT_STYLE}
+                              className={`jp-spring max-w-full select-none whitespace-pre-wrap [overflow-wrap:anywhere] rounded-[22px] px-4 py-2.5 leading-snug ${fontSizeClass} ${isMine ? "jp-bubble-mine text-white" : "jp-bubble-other text-[#f5f3fa]"}`}
+                            >
+                              {renderTextWithLinks(msg.content)}
                             </div>
                           )}
                         </div>
 
                         {(translations[msg.id] || translatingId === msg.id) && (
-                          <div className="jp-glass-card mt-1.5 rounded-2xl px-3.5 py-2 text-xs text-[#ece7f5]">
+                          <div className="jp-glass-card mt-1.5 max-w-full rounded-2xl px-3.5 py-2 text-xs text-[#ece7f5]">
                             {translatingId === msg.id ? (
                               <span className="flex items-center gap-1.5 text-[#9d95ae]"><Loader2 className="h-3 w-3 animate-spin text-[#f472b6]" />翻譯中...</span>
                             ) : (
                               <>
                                 <span className="block text-[10px] font-bold text-[#f9a8d4]">翻譯結果</span>
-                                <span className="mt-0.5 block leading-relaxed">{translations[msg.id]}</span>
+                                <span className="mt-0.5 block leading-relaxed [overflow-wrap:anywhere]">{translations[msg.id]}</span>
                               </>
                             )}
                           </div>
@@ -1353,7 +1377,7 @@ export default function ChatWindow({
 
             <div className="my-3 flex w-full flex-col items-end">
               <div className="jp-bubble-mine max-w-[82%] rounded-[22px] px-4 py-2.5 text-[15px] text-white">
-                <p className="line-clamp-3 break-words">{summarizeMessage(contextMenuMsg)}</p>
+                <p className="line-clamp-3 [overflow-wrap:anywhere]">{summarizeMessage(contextMenuMsg)}</p>
               </div>
               <span className="mt-1 pr-2 text-[11px] text-[#b4adc2]">{formatIgCenterTimestamp(contextMenuMsg.created_at)}</span>
             </div>
