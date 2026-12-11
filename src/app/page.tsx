@@ -1556,23 +1556,62 @@ export default function Home() {
           )}
 
           <div className="mb-6 flex flex-col items-center text-center">
-            <div className="relative mb-3.5 h-20 w-20 overflow-hidden rounded-[22px] bg-[#07060a] ring-1 ring-white/15 shadow-[0_12px_36px_rgba(219,39,119,0.42)]">
-              <img
-                src="/app-icon.jpg"
-                alt="Mini Message"
-                onError={(e) => {
-                  const img = e.currentTarget;
-                  const step = img.dataset.fallbackStep || "0";
-                  if (step === "0") {
-                    img.dataset.fallbackStep = "1";
-                    img.src = "/app-icon.png";
-                  } else if (step === "1") {
-                    img.dataset.fallbackStep = "2";
-                    img.src = "/pwa-icon/192";
-                  }
-                }}
-                className="h-full w-full scale-[1.08] object-cover"
-              />
+            <div className="relative mb-3.5 flex h-20 w-20 items-center justify-center overflow-hidden rounded-[22px] bg-[radial-gradient(circle_at_45%_35%,rgba(244,63,94,0.38),rgba(139,92,246,0.24)_55%,#07060a_85%)] ring-1 ring-white/20 shadow-[0_12px_36px_rgba(219,39,119,0.5)]">
+              <svg
+                viewBox="0 0 120 120"
+                className="h-16 w-16 drop-shadow-[0_4px_12px_rgba(236,72,153,0.55)]"
+                fill="none"
+                aria-label="Mini Message"
+              >
+                <defs>
+                  <linearGradient
+                    id="miniMsgLoginGrad"
+                    x1="20"
+                    y1="26"
+                    x2="100"
+                    y2="88"
+                    gradientUnits="userSpaceOnUse"
+                  >
+                    <stop offset="0%" stopColor="#f43f5e" />
+                    <stop offset="48%" stopColor="#db2777" />
+                    <stop offset="100%" stopColor="#8b5cf6" />
+                  </linearGradient>
+                </defs>
+
+                {/* 外層毛玻璃光暈框 */}
+                <path
+                  d="M34 22 H86 A18 18 0 0 1 104 40 V66 A18 18 0 0 1 86 84 H46 L31 98 C29.5 99.3 27 98.2 27 96.2 V83.2 A18 18 0 0 1 16 66 V40 A18 18 0 0 1 34 22 Z"
+                  fill="rgba(255, 255, 255, 0.08)"
+                  stroke="rgba(255, 255, 255, 0.36)"
+                  strokeWidth="2.6"
+                />
+
+                {/* 主體粉紫漸層對話框 */}
+                <path
+                  d="M36 28 H84 A14 14 0 0 1 98 42 V64 A14 14 0 0 1 84 78 H47 L35.5 89 C34.2 90.2 32 89.2 32 87.4 V77.3 A14 14 0 0 1 22 64 V42 A14 14 0 0 1 36 28 Z"
+                  fill="url(#miniMsgLoginGrad)"
+                  stroke="rgba(255, 255, 255, 0.65)"
+                  strokeWidth="2.2"
+                />
+
+                {/* 中央白色發光小對話框 */}
+                <path
+                  d="M49 41 H71 A6 6 0 0 1 77 47 V57 A6 6 0 0 1 71 63 H55 L49.8 68 C49 68.7 47.8 68.1 47.8 67.1 V62.8 A6 6 0 0 1 43 57 V47 A6 6 0 0 1 49 41 Z"
+                  stroke="#ffffff"
+                  strokeWidth="3.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+
+                {/* 內部微笑折線 */}
+                <path
+                  d="M53 50.5 L60 55.5 L67 50.5"
+                  stroke="#ffffff"
+                  strokeWidth="3.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
             </div>
             <h1 className="jp-title-nowrap text-2xl font-extrabold tracking-tight text-white">
               Mini Message
