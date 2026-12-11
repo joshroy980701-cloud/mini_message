@@ -22,6 +22,8 @@ export default function ImageLightbox({
 
   const draggingRef = useRef(false);
   const startPosRef = useRef({ x: 0, y: 0 });
+  const pinchStartDistRef = useRef<number | null>(null);
+  const pinchStartScaleRef = useRef(1);
   const lastTapRef = useRef(0);
   const pushedHistoryRef = useRef(false);
 
@@ -39,7 +41,7 @@ export default function ImageLightbox({
     setStatusText(null);
   }, [currentSrc]);
 
-  // 攔截手機系統返回鍵（popstate），避免直接退出聊天室
+  // 攔截手機系統返回鍵（popstate），避免看大圖時按返回直接退出聊天室
   useEffect(() => {
     if (!isOpen || typeof window === "undefined") return;
 
@@ -105,7 +107,16 @@ export default function ImageLightbox({
     lastTapRef.current = now;
   };
 
+  const getTouchDistance = (t1: React.Touch, t2: React.Touch) =>
+    Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
+
   const handleTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length === 2) {
+      draggingRef.current = false;
+      pinchStartDistRef.current = getTouchDistance(e.touches[0], e.touches[1]);
+      pinchStartScaleRef.current = scale;
+      return;
+    }
     if (scale <= 1 || e.touches.length !== 1) return;
     draggingRef.current = true;
     startPosRef.current = {
@@ -115,6 +126,12 @@ export default function ImageLightbox({
   };
 
   const handleTouchMove = (e: React.TouchEvent) => {
+    if (e.touches.length === 2 && pinchStartDistRef.current) {
+      const dist = getTouchDistance(e.touches[0], e.touches[1]);
+      const ratio = dist / pinchStartDistRef.current;
+      updateZoom(pinchStartScaleRef.current * ratio);
+      return;
+    }
     if (!draggingRef.current || scale <= 1 || e.touches.length !== 1) return;
     setOffset({
       x: e.touches[0].clientX - startPosRef.current.x,
@@ -124,6 +141,7 @@ export default function ImageLightbox({
 
   const handleTouchEnd = () => {
     draggingRef.current = false;
+    pinchStartDistRef.current = null;
   };
 
   const handleSaveToAlbum = async () => {
@@ -269,7 +287,10 @@ export default function ImageLightbox({
           onTouchEnd={handleTouchEnd}
           style={{
             transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${scale})`,
-            transition: draggingRef.current ? "none" : "transform 0.2s ease-out",
+            transition:
+              draggingRef.current || pinchStartDistRef.current
+                ? "none"
+                : "transform 0.2s ease-out",
           }}
           className="max-h-full max-w-full rounded-lg object-contain"
         />
@@ -288,7 +309,7 @@ export default function ImageLightbox({
         )}
       </div>
 
-      {/* 底部狀態提示 */}
+      {/* 底部操作提示 */}
       <div
         className="pb-4 pt-2 text-center text-xs text-white/65"
         onClick={(e) => e.stopPropagation()}
@@ -298,9 +319,9 @@ export default function ImageLightbox({
             {statusText}
           </span>
         ) : images.length > 1 ? (
-          `${safeIndex + 1} / ${images.length} ・雙擊放大・點右上角「儲存相簿」`
+          `${safeIndex + 1} / ${images.length} ・雙指或雙擊放大・點右上角「儲存相簿」`
         ) : (
-          "雙擊圖片可放大檢視・點右上角「儲存相簿」可存至手機"
+          "雙指或雙擊圖片可放大・點右上角「儲存相簿」可存至手機"
         )}
       </div>
     </div>
