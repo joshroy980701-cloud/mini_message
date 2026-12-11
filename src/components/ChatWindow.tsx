@@ -9,10 +9,8 @@ import {
   Camera,
   Check,
   CheckCheck,
-  ChevronLeft,
   ChevronRight,
   Copy,
-  Download,
   Heart,
   Image as ImageIcon,
   Languages,
@@ -36,6 +34,7 @@ import { saveExistingGifToAccount } from "@/lib/userStickers";
 import { boostProMotionFrame } from "@/lib/frameRate";
 import { Message, Profile } from "@/types/chat";
 import Avatar from "@/components/Avatar";
+import ImageLightbox from "@/components/ImageLightbox";
 
 const StickerGifPicker = dynamic(
   () => import("@/components/StickerGifPicker"),
@@ -754,26 +753,13 @@ export default function ChatWindow({
     await supabase.from("messages").update({ deleted_by: nextDeleted } as never).eq("id", msg.id);
   };
 
-  const handleDownloadImage = async (url: string) => {
-    try {
-      const res = await fetch(url);
-      const blob = await res.blob();
-      const blobUrl = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = blobUrl;
-      a.download = `mini-message-${Date.now()}.jpg`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(blobUrl);
-    } catch {
-      window.open(url, "_blank", "noopener,noreferrer");
-    }
-  };
-
   const handleImageClickWithDoubleTapGuard = (msg: ChatMessage, urls: string[], index: number) => {
+    if (longPressFiredRef.current) {
+      longPressFiredRef.current = false;
+      return;
+    }
     const now = Date.now();
-    if (lastTapRef.current && lastTapRef.current.id === msg.id && now - lastTapRef.current.time < 300) {
+    if (lastTapRef.current && lastTapRef.current.id === msg.id && now - lastTapRef.current.time < 280) {
       if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
       lastTapRef.current = null;
       handleDoubleTapHeart(msg);
@@ -785,7 +771,7 @@ export default function ChatWindow({
       boostProMotionFrame(360);
       setLightbox({ urls, index });
       lastTapRef.current = null;
-    }, 260);
+    }, 250);
   };
 
   const clearLongPress = () => {
@@ -871,6 +857,10 @@ export default function ChatWindow({
     clearLongPress();
     const start = touchStartRef.current;
     const activeSwipe = activeSwipeRef.current;
+    const isImageMsg =
+      msg.file_type === "image/gallery" ||
+      Boolean(msg.file_url && msg.file_type?.startsWith("image/"));
+
     if (activeSwipe && activeSwipe.id === msg.id) {
       const triggered = activeSwipe.offset <= -48;
       resetSwipeVisual(msg.id);
@@ -879,7 +869,14 @@ export default function ChatWindow({
         navigator.vibrate?.(15);
         triggerReplyTo(msg);
       }
-    } else if (start && start.id === msg.id && !start.moved && !longPressFiredRef.current && !msg.is_unsent) {
+    } else if (
+      !isImageMsg &&
+      start &&
+      start.id === msg.id &&
+      !start.moved &&
+      !longPressFiredRef.current &&
+      !msg.is_unsent
+    ) {
       const now = Date.now();
       if (lastTapRef.current && lastTapRef.current.id === msg.id && now - lastTapRef.current.time < 300) {
         if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
@@ -1167,7 +1164,13 @@ export default function ChatWindow({
                           {isGallery && galleryUrls.length > 0 ? (
                             <div className={`jp-glass-card grid gap-1.5 overflow-hidden rounded-[22px] p-1.5 ${galleryUrls.length === 2 || galleryUrls.length === 4 ? "grid-cols-2" : "grid-cols-3"}`}>
                               {galleryUrls.map((imgUrl, gIdx) => (
-                                <button key={`${msg.id}-img-${gIdx}`} type="button" onClick={() => handleImageClickWithDoubleTapGuard(msg, galleryUrls, gIdx)} className="jp-spring relative aspect-square w-24 overflow-hidden rounded-2xl bg-[#07060a] sm:w-28">
+                                <button
+                                  key={`${msg.id}-img-${gIdx}`}
+                                  type="button"
+                                  onDoubleClick={(e) => e.stopPropagation()}
+                                  onClick={() => handleImageClickWithDoubleTapGuard(msg, galleryUrls, gIdx)}
+                                  className="jp-spring relative aspect-square w-24 cursor-zoom-in overflow-hidden rounded-2xl bg-[#07060a] sm:w-28"
+                                >
                                   <img src={imgUrl} alt={`相片 ${gIdx + 1}`} loading="lazy" decoding="async" className="h-full w-full object-cover" />
                                 </button>
                               ))}
@@ -1175,7 +1178,12 @@ export default function ChatWindow({
                           ) : isSticker && msg.file_url ? (
                             <img src={msg.file_url} alt={msg.file_name || "貼圖"} loading="lazy" decoding="async" className="jp-spring h-28 w-28 rounded-2xl object-contain drop-shadow-[0_8px_18px_rgba(0,0,0,0.45)] sm:h-32 sm:w-32" />
                           ) : msg.file_url && msg.file_type?.startsWith("image/") ? (
-                            <button type="button" onClick={() => handleImageClickWithDoubleTapGuard(msg, [msg.file_url!], 0)} className="jp-spring jp-glass-card overflow-hidden rounded-[22px] p-1">
+                            <button
+                              type="button"
+                              onDoubleClick={(e) => e.stopPropagation()}
+                              onClick={() => handleImageClickWithDoubleTapGuard(msg, [msg.file_url!], 0)}
+                              className="jp-spring jp-glass-card cursor-zoom-in overflow-hidden rounded-[22px] p-1"
+                            >
                               <img src={msg.file_url} alt={msg.file_name || "圖片"} loading="lazy" decoding="async" className="max-h-64 max-w-full rounded-[18px] object-contain" />
                             </button>
                           ) : (
@@ -1289,26 +1297,11 @@ export default function ChatWindow({
         </form>
       </div>
 
-      {lightbox && lightbox.urls.length > 0 && (
-        <div onClick={() => setLightbox(null)} className="fixed inset-0 z-50 flex flex-col items-center justify-between bg-black/95 p-4">
-          <div onClick={(e) => e.stopPropagation()} className="flex w-full max-w-3xl items-center justify-between text-white">
-            <span className="jp-title-nowrap text-xs font-semibold text-[#b4adc2]">{lightbox.urls.length > 1 ? `${lightbox.index + 1} / ${lightbox.urls.length}` : "相片預覽"}</span>
-            <div className="flex items-center gap-2">
-              <button type="button" onClick={() => handleDownloadImage(lightbox.urls[lightbox.index])} className="jp-spring jp-glass-pill-active inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-white"><Download className="h-3.5 w-3.5" /><span>下載相片</span></button>
-              <button type="button" onClick={() => setLightbox(null)} className="jp-spring jp-glass-pill rounded-full p-2 text-white"><X className="h-4 w-4" /></button>
-            </div>
-          </div>
-          <div onClick={(e) => e.stopPropagation()} className="relative flex w-full max-w-4xl flex-1 items-center justify-center overflow-hidden py-4">
-            {lightbox.urls.length > 1 && (
-              <button type="button" onClick={() => setLightbox((p) => (p ? { ...p, index: (p.index - 1 + p.urls.length) % p.urls.length } : null))} className="jp-spring jp-glass-pill absolute left-2 z-10 flex h-10 w-10 items-center justify-center rounded-full text-white"><ChevronLeft className="h-5 w-5" /></button>
-            )}
-            <img src={lightbox.urls[lightbox.index]} alt="預覽圖片" className="max-h-[80dvh] max-w-full rounded-2xl object-contain shadow-2xl" />
-            {lightbox.urls.length > 1 && (
-              <button type="button" onClick={() => setLightbox((p) => (p ? { ...p, index: (p.index + 1) % p.urls.length } : null))} className="jp-spring jp-glass-pill absolute right-2 z-10 flex h-10 w-10 items-center justify-center rounded-full text-white"><ChevronRight className="h-5 w-5" /></button>
-            )}
-          </div>
-        </div>
-      )}
+      <ImageLightbox
+        images={lightbox?.urls || []}
+        initialIndex={lightbox?.index ?? 0}
+        onClose={() => setLightbox(null)}
+      />
 
       {contextMenuMsg && (
         <div style={NO_SELECT_STYLE} onContextMenu={(e) => e.preventDefault()} onClick={() => setContextMenuMsg(null)} className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/80 px-5 select-none">
