@@ -1556,10 +1556,23 @@ export default function Home() {
           )}
 
           <div className="mb-6 flex flex-col items-center text-center">
-            <div className="mb-3 rounded-2xl bg-gradient-to-tr from-rose-500 via-fuchsia-500 to-violet-500 p-[2px] shadow-[0_8px_28px_rgba(219,39,119,0.38)]">
-              <div className="flex h-14 w-14 items-center justify-center rounded-[14px] bg-[#0b0a10] text-white">
-                <MessageCircle className="h-7 w-7 text-[#f472b6]" />
-              </div>
+            <div className="relative mb-3.5 h-20 w-20 overflow-hidden rounded-[22px] bg-[#07060a] ring-1 ring-white/15 shadow-[0_12px_36px_rgba(219,39,119,0.42)]">
+              <img
+                src="/app-icon.jpg"
+                alt="Mini Message"
+                onError={(e) => {
+                  const img = e.currentTarget;
+                  const step = img.dataset.fallbackStep || "0";
+                  if (step === "0") {
+                    img.dataset.fallbackStep = "1";
+                    img.src = "/app-icon.png";
+                  } else if (step === "1") {
+                    img.dataset.fallbackStep = "2";
+                    img.src = "/pwa-icon/192";
+                  }
+                }}
+                className="h-full w-full scale-[1.08] object-cover"
+              />
             </div>
             <h1 className="jp-title-nowrap text-2xl font-extrabold tracking-tight text-white">
               Mini Message
