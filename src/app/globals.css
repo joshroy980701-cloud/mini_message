@@ -1,239 +1,132 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
 
 :root {
-  --device-hz: 120;
-  --frame-budget-ms: 8.33ms;
-  --motion-scale: 0.88;
-  --spring-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --spring-bounce: cubic-bezier(0.18, 0.89, 0.32, 1.15);
-}
-
-* {
-  box-sizing: border-box;
-  -webkit-tap-highlight-color: transparent;
+  color-scheme: dark;
 }
 
 html,
 body {
-  margin: 0;
-  padding: 0;
   background-color: #07060a;
   color: #ffffff;
-  overflow: hidden;
   overscroll-behavior: none;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeSpeed;
+  -webkit-tap-highlight-color: transparent;
 }
 
-/* 隱藏捲軸但保留原生慣性滑動 */
-::-webkit-scrollbar {
-  width: 0px;
-  height: 0px;
-  background: transparent;
+/* 平面漸層實心按鈕（次要按鈕）— 零模糊、零陰影 */
+.jp-glass-pill {
+  background: linear-gradient(135deg, #1d1829 0%, #161221 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.jp-glass-pill:hover {
+  background: linear-gradient(135deg, #272038 0%, #1e192c 100%);
+}
+
+/* 平面漸層實心按鈕（主要／啟用狀態按鈕） */
+.jp-glass-pill-active {
+  background: linear-gradient(135deg, #ec4899 0%, #8b5cf6 100%);
+  border: 1px solid transparent;
+}
+
+.jp-glass-pill-active:hover {
+  background: linear-gradient(135deg, #f43f5e 0%, #7c3aed 100%);
+}
+
+/* 平面實心卡片、導覽列與彈窗（移除 backdrop-filter 大幅降低手機 GPU 負載） */
+.jp-glass-card {
+  background-color: #110e18;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.jp-glass-nav {
+  background-color: #0b0910;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.jp-glass-modal {
+  background-color: #13101c;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+/* 輕量化點擊回饋（僅使用 GPU 合成屬性） */
+.jp-spring {
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 140ms ease,
+    opacity 140ms ease;
+}
+
+.jp-spring:active {
+  transform: scale(0.97);
+}
+
+/* 由下往上的瀑布進場動畫特效 */
+@keyframes jpWaterfallUp {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 16px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.jp-waterfall-item {
+  animation: jpWaterfallUp 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(min(var(--stagger-index, 0), 10) * 28ms);
+}
+
+/* 頂部通知膠囊進場 */
+@keyframes jpToastDrop {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, -12px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.jp-toast-capsule {
+  animation: jpToastDrop 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* 低耗能骨架屏呼吸效果（取代高耗能位移漸層） */
+@keyframes jpPulseLite {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+
+.jp-shimmer {
+  background-color: #1c1726;
+  animation: jpPulseLite 1.4s ease-in-out infinite;
+}
+
+/* 捲動容器隔離重繪 */
+.jp-scroll-gpu {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  contain: content;
 }
 
 .jp-title-nowrap {
   white-space: nowrap;
 }
 
-/* 120Hz 原生慣性捲動容器：獨立 GPU 合成層避免整頁重繪 */
-.jp-scroll-gpu {
-  overflow-y: auto;
-  overflow-x: hidden;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior-y: contain;
-  transform: translate3d(0, 0, 0);
-  backface-visibility: hidden;
-  contain: layout style;
-}
-
-/* 長對話列表虛擬化跳過螢幕外渲染，大幅降低 120Hz 每幀耗時 */
-.jp-msg-row {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 64px;
-}
-
-/* 固定導覽列：低半徑高效毛玻璃 + GPU 獨立圖層 */
-.jp-glass-nav {
-  background: rgba(11, 9, 17, 0.86);
-  backdrop-filter: blur(14px) saturate(140%);
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  transform: translate3d(0, 0, 0);
-  backface-visibility: hidden;
-}
-
-/* 彈窗與懸浮膠囊：集中高質感毛玻璃於前景視窗 */
-.jp-glass-modal {
-  background: linear-gradient(
-    165deg,
-    rgba(28, 23, 40, 0.94) 0%,
-    rgba(15, 13, 23, 0.96) 100%
-  );
-  backdrop-filter: blur(18px) saturate(150%);
-  -webkit-backdrop-filter: blur(18px) saturate(150%);
-  border: 1px solid rgba(255, 255, 255, 0.13);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.16),
-    0 18px 44px rgba(0, 0, 0, 0.65);
-  transform: translate3d(0, 0, 0);
-  backface-visibility: hidden;
-  animation: jpModalPop calc(0.24s * var(--motion-scale)) var(--spring-ease) both;
-}
-
-/* 捲動列表卡片：零 backdrop-filter 高效能多層光澤，120Hz 捲動零掉幀 */
-.jp-glass-card {
-  background: linear-gradient(
-    155deg,
-    rgba(255, 255, 255, 0.065) 0%,
-    rgba(255, 255, 255, 0.025) 100%
-  );
-  border: 1px solid rgba(255, 255, 255, 0.085);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
-  transform: translate3d(0, 0, 0);
-  backface-visibility: hidden;
-}
-
-.jp-glass-pill {
-  background: rgba(255, 255, 255, 0.065);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
-  transform: translate3d(0, 0, 0);
-  backface-visibility: hidden;
-}
-
-.jp-glass-pill-active {
-  background: linear-gradient(135deg, #db2777 0%, #9333ea 100%);
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.34),
-    0 6px 18px rgba(219, 39, 119, 0.34);
-  transform: translate3d(0, 0, 0);
-  backface-visibility: hidden;
-}
-
-.jp-bubble-mine {
-  background: linear-gradient(135deg, #db2777 0%, #9333ea 100%);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    0 6px 16px rgba(147, 51, 234, 0.22);
-  transform: translate3d(0, 0, 0);
-  backface-visibility: hidden;
-}
-
-.jp-bubble-other {
-  background: linear-gradient(
-    155deg,
-    rgba(38, 33, 52, 0.92) 0%,
-    rgba(24, 21, 35, 0.95) 100%
-  );
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
-  transform: translate3d(0, 0, 0);
-  backface-visibility: hidden;
-}
-
-/* 僅對 transform 與 opacity 做 GPU 合成動畫，禁止 transition: all */
-.jp-spring {
-  transition-property: transform, opacity;
-  transition-duration: calc(0.2s * var(--motion-scale));
-  transition-timing-function: var(--spring-ease);
-  transform: translate3d(0, 0, 0);
-  backface-visibility: hidden;
-}
-
-.jp-spring:active {
-  transform: translate3d(0, 0, 0) scale(0.965);
-}
-
-/* 瀑布流進場：純 translate3d + opacity，支援 120Hz 絲滑展開 */
-@keyframes jpWaterfallIn {
-  0% {
-    opacity: 0;
-    transform: translate3d(0, 10px, 0) scale(0.985);
-  }
-  100% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-.jp-waterfall-item {
-  animation: jpWaterfallIn calc(0.28s * var(--motion-scale)) var(--spring-ease) both;
-  animation-delay: calc(min(var(--stagger-index, 0), 8) * 18ms * var(--motion-scale));
-  backface-visibility: hidden;
-}
-
-@keyframes jpModalPop {
-  0% {
-    opacity: 0;
-    transform: translate3d(0, 12px, 0) scale(0.97);
-  }
-  100% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes jpToastIn {
-  0% {
-    opacity: 0;
-    transform: translate3d(-50%, -14px, 0) scale(0.95);
-  }
-  100% {
-    opacity: 1;
-    transform: translate3d(-50%, 0, 0) scale(1);
-  }
-}
-
-.jp-toast-capsule {
-  animation: jpToastIn calc(0.26s * var(--motion-scale)) var(--spring-bounce) both;
-  will-change: transform, opacity;
-}
-
-/* 純 GPU translate3d 骨架屏微光，取代耗效能的 background-position 動畫 */
-@keyframes jpShimmerSweep {
-  0% {
-    transform: translate3d(-100%, 0, 0);
-  }
-  100% {
-    transform: translate3d(100%, 0, 0);
-  }
-}
-
-.jp-shimmer {
-  position: relative;
-  overflow: hidden;
-  background-color: rgba(255, 255, 255, 0.06);
-  transform: translate3d(0, 0, 0);
-}
-
-.jp-shimmer::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.11) 50%,
-    transparent 100%
-  );
-  animation: jpShimmerSweep 1.15s linear infinite;
-  will-change: transform;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .jp-waterfall-item,
-  .jp-glass-modal,
   .jp-toast-capsule,
-  .jp-shimmer::after {
-    animation: none !important;
+  .jp-shimmer {
+    animation: none;
   }
   .jp-spring {
-    transition: none !important;
+    transition: none;
   }
 }
