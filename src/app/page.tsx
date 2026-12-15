@@ -57,10 +57,6 @@ import {
   sendMobileSystemNotification,
   syncBackgroundPushSubscription,
 } from "@/lib/notifications";
-import {
-  boostProMotionFrame,
-  initAdaptiveRefreshRate,
-} from "@/lib/frameRate";
 import { UI_TEXT } from "@/lib/i18n";
 import { Friendship, Message, Profile } from "@/types/chat";
 import ChatWindow from "@/components/ChatWindow";
@@ -274,10 +270,6 @@ export default function Home() {
   const [isAddingAccount, setIsAddingAccount] = useState(false);
 
   useEffect(() => {
-    initAdaptiveRefreshRate();
-  }, []);
-
-  useEffect(() => {
     selectedUserIdRef.current = selectedUserId;
   }, [selectedUserId]);
 
@@ -325,7 +317,6 @@ export default function Home() {
   const t = UI_TEXT[settings.language] || UI_TEXT["zh-TW"];
 
   const triggerInAppBanner = useCallback((banner: InAppNotificationBanner) => {
-    boostProMotionFrame(360);
     setInAppBanner(banner);
     if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
     bannerTimerRef.current = setTimeout(() => {
@@ -349,7 +340,6 @@ export default function Home() {
   );
 
   const handleOpenChatWithFriend = useCallback((friendId: string) => {
-    boostProMotionFrame(420);
     if (
       typeof window !== "undefined" &&
       !hasPushedChatHistoryRef.current &&
@@ -377,7 +367,6 @@ export default function Home() {
   }, []);
 
   const handleCloseChatToHome = useCallback(() => {
-    boostProMotionFrame(420);
     setSelectedUserId(null);
     if (typeof window !== "undefined" && hasPushedChatHistoryRef.current) {
       hasPushedChatHistoryRef.current = false;
@@ -393,7 +382,6 @@ export default function Home() {
     if (typeof window === "undefined") return;
 
     const handlePopState = () => {
-      boostProMotionFrame(360);
       if (showSettingsModalRef.current) {
         setShowSettingsModal(false);
         return;
@@ -519,7 +507,6 @@ export default function Home() {
   };
 
   const updateSettings = async (patch: Partial<AppSettings>) => {
-    boostProMotionFrame(300);
     const next = { ...settings, ...patch };
     setSettings(next);
     settingsRef.current = next;
@@ -1275,7 +1262,6 @@ export default function Home() {
 
     longPressTimerRef.current = setTimeout(() => {
       longPressTriggeredRef.current = true;
-      boostProMotionFrame(360);
       if (typeof navigator !== "undefined" && navigator.vibrate) {
         navigator.vibrate(25);
       }
@@ -1305,7 +1291,6 @@ export default function Home() {
       return;
     }
 
-    boostProMotionFrame(450);
     setSwitchingAccountId(target.id);
     setSelectedUserId(null);
     hasPushedChatHistoryRef.current = false;
@@ -1343,7 +1328,6 @@ export default function Home() {
   };
 
   const handleStartAddAccount = () => {
-    boostProMotionFrame(360);
     setShowAccountSwitcher(false);
     setEmail("");
     setPassword("");
@@ -1537,7 +1521,6 @@ export default function Home() {
   if (!currentUser || isAddingAccount) {
     return (
       <div className="relative box-border flex h-[100dvh] w-full max-w-[100vw] flex-col items-center justify-center overflow-hidden bg-[#07060a] px-4">
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_18%,rgba(219,39,119,0.22),transparent_52%),radial-gradient(circle_at_80%_75%,rgba(124,58,237,0.18),transparent_50%)]" />
         <div className="jp-glass-modal relative w-full max-w-sm rounded-3xl p-7">
           {currentUser && isAddingAccount && (
             <button
@@ -1546,7 +1529,7 @@ export default function Home() {
                 setIsAddingAccount(false);
                 setAuthError("");
               }}
-              className="jp-spring jp-glass-pill mb-4 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs text-white"
+              className="jp-spring jp-glass-pill mb-4 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold text-white"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               <span className="jp-title-nowrap">
@@ -1556,58 +1539,24 @@ export default function Home() {
           )}
 
           <div className="mb-6 flex flex-col items-center text-center">
-            <div className="relative mb-3.5 flex h-20 w-20 items-center justify-center overflow-hidden rounded-[22px] bg-[radial-gradient(circle_at_45%_35%,rgba(244,63,94,0.38),rgba(139,92,246,0.24)_55%,#07060a_85%)] ring-1 ring-white/20 shadow-[0_12px_36px_rgba(219,39,119,0.5)]">
+            <div className="mb-3.5 flex h-20 w-20 items-center justify-center rounded-[22px] bg-gradient-to-br from-[#ec4899] via-[#db2777] to-[#8b5cf6]">
               <svg
-                viewBox="0 0 120 120"
-                className="h-16 w-16 drop-shadow-[0_4px_12px_rgba(236,72,153,0.55)]"
+                viewBox="0 0 64 64"
+                className="h-10 w-10"
                 fill="none"
                 aria-label="Mini Message"
               >
-                <defs>
-                  <linearGradient
-                    id="miniMsgLoginGrad"
-                    x1="20"
-                    y1="26"
-                    x2="100"
-                    y2="88"
-                    gradientUnits="userSpaceOnUse"
-                  >
-                    <stop offset="0%" stopColor="#f43f5e" />
-                    <stop offset="48%" stopColor="#db2777" />
-                    <stop offset="100%" stopColor="#8b5cf6" />
-                  </linearGradient>
-                </defs>
-
-                {/* 外層毛玻璃光暈框 */}
                 <path
-                  d="M34 22 H86 A18 18 0 0 1 104 40 V66 A18 18 0 0 1 86 84 H46 L31 98 C29.5 99.3 27 98.2 27 96.2 V83.2 A18 18 0 0 1 16 66 V40 A18 18 0 0 1 34 22 Z"
-                  fill="rgba(255, 255, 255, 0.08)"
-                  stroke="rgba(255, 255, 255, 0.36)"
-                  strokeWidth="2.6"
-                />
-
-                {/* 主體粉紫漸層對話框 */}
-                <path
-                  d="M36 28 H84 A14 14 0 0 1 98 42 V64 A14 14 0 0 1 84 78 H47 L35.5 89 C34.2 90.2 32 89.2 32 87.4 V77.3 A14 14 0 0 1 22 64 V42 A14 14 0 0 1 36 28 Z"
-                  fill="url(#miniMsgLoginGrad)"
-                  stroke="rgba(255, 255, 255, 0.65)"
-                  strokeWidth="2.2"
-                />
-
-                {/* 中央白色發光小對話框 */}
-                <path
-                  d="M49 41 H71 A6 6 0 0 1 77 47 V57 A6 6 0 0 1 71 63 H55 L49.8 68 C49 68.7 47.8 68.1 47.8 67.1 V62.8 A6 6 0 0 1 43 57 V47 A6 6 0 0 1 49 41 Z"
+                  d="M16 14 H48 A8 8 0 0 1 56 22 V38 A8 8 0 0 1 48 46 H26 L17 54 C15.8 55 14 54.1 14 52.6 V45.4 A8 8 0 0 1 8 38 V22 A8 8 0 0 1 16 14 Z"
                   stroke="#ffffff"
-                  strokeWidth="3.2"
+                  strokeWidth="4.2"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
-
-                {/* 內部微笑折線 */}
                 <path
-                  d="M53 50.5 L60 55.5 L67 50.5"
+                  d="M23 28 L32 34.5 L41 28"
                   stroke="#ffffff"
-                  strokeWidth="3.4"
+                  strokeWidth="4.2"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
@@ -1633,7 +1582,7 @@ export default function Home() {
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="例如：小明"
-                  className="w-full rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-2.5 text-base text-white placeholder-[#787189] outline-none transition focus:border-[#f472b6] sm:text-sm"
+                  className="w-full rounded-xl border border-white/10 bg-[#191524] px-3.5 py-2.5 text-base text-white placeholder-[#787189] outline-none transition-colors focus:border-[#ec4899] sm:text-sm"
                 />
               </div>
             )}
@@ -1648,7 +1597,7 @@ export default function Home() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
-                className="w-full rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-2.5 text-base text-white placeholder-[#787189] outline-none transition focus:border-[#f472b6] sm:text-sm"
+                className="w-full rounded-xl border border-white/10 bg-[#191524] px-3.5 py-2.5 text-base text-white placeholder-[#787189] outline-none transition-colors focus:border-[#ec4899] sm:text-sm"
               />
             </div>
 
@@ -1663,12 +1612,12 @@ export default function Home() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                className="w-full rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-2.5 text-base text-white placeholder-[#787189] outline-none transition focus:border-[#f472b6] sm:text-sm"
+                className="w-full rounded-xl border border-white/10 bg-[#191524] px-3.5 py-2.5 text-base text-white placeholder-[#787189] outline-none transition-colors focus:border-[#ec4899] sm:text-sm"
               />
             </div>
 
             {authError && (
-              <p className="rounded-xl border border-rose-500/30 bg-rose-950/60 p-2.5 text-xs text-rose-200">
+              <p className="rounded-xl border border-rose-500/30 bg-rose-950 p-2.5 text-xs text-rose-200">
                 {authError}
               </p>
             )}
@@ -1686,7 +1635,7 @@ export default function Home() {
             <button
               type="button"
               onClick={handleInstallClick}
-              className="jp-spring jp-glass-pill mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-medium text-[#f9a8d4]"
+              className="jp-spring jp-glass-pill mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-semibold text-[#f9a8d4]"
             >
               <Download className="h-3.5 w-3.5" />
               下載安裝到桌面／主畫面
@@ -1700,7 +1649,7 @@ export default function Home() {
                 setIsSignUp(!isSignUp);
                 setAuthError("");
               }}
-              className="jp-spring inline-flex items-center gap-1.5 text-xs font-semibold text-[#f472b6] hover:text-white"
+              className="jp-spring inline-flex items-center gap-1.5 rounded-full bg-[#191524] px-3.5 py-1.5 text-xs font-semibold text-[#f472b6] hover:bg-[#231d33] hover:text-white"
             >
               <UserPlus className="h-3.5 w-3.5" />
               {isSignUp ? "已有帳號？點此登入" : "還沒有帳號？免費註冊"}
@@ -1769,7 +1718,7 @@ export default function Home() {
             className="jp-spring jp-glass-modal flex cursor-pointer items-center gap-3 rounded-full px-3.5 py-2.5"
           >
             {inAppBanner.type === "system" ? (
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-[#db2777] to-[#9333ea] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-[#ec4899] to-[#8b5cf6] text-white">
                 <Sparkles className="h-4 w-4" />
               </div>
             ) : (
@@ -1785,7 +1734,7 @@ export default function Home() {
                 <p className="jp-title-nowrap truncate text-xs font-bold text-white">
                   {inAppBanner.senderName}
                 </p>
-                <span className="jp-title-nowrap shrink-0 rounded-full bg-pink-500/20 px-2 py-0.5 text-[10px] font-semibold text-[#f9a8d4]">
+                <span className="jp-title-nowrap shrink-0 rounded-full bg-[#2a1930] px-2 py-0.5 text-[10px] font-semibold text-[#f9a8d4]">
                   {inAppBanner.type === "message"
                     ? "新訊息"
                     : inAppBanner.type === "friend_request"
@@ -1803,7 +1752,7 @@ export default function Home() {
                 e.stopPropagation();
                 setInAppBanner(null);
               }}
-              className="jp-spring shrink-0 rounded-full p-1 text-[#b4adc2] hover:bg-white/10 hover:text-white"
+              className="jp-spring shrink-0 rounded-full bg-[#1d1829] p-1 text-[#b4adc2] hover:bg-[#272038] hover:text-white"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -1817,23 +1766,18 @@ export default function Home() {
             selectedUser ? "hidden md:flex" : "flex"
           }`}
         >
-          <div className="pointer-events-none absolute inset-x-0 top-0 h-44 bg-[radial-gradient(ellipse_at_top,rgba(219,39,119,0.16),transparent_72%)]" />
-
           <div className="jp-glass-nav relative z-10 px-3.5 py-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    boostProMotionFrame(360);
-                    setShowSettingsModal(true);
-                  }}
+                  onClick={() => setShowSettingsModal(true)}
                   className="jp-spring jp-glass-pill relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white"
                   title={t.settingsTitle}
                 >
                   <Settings className="h-4 w-4" />
                   {showEnableSystemNotifBar && (
-                    <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-[#f472b6] ring-2 ring-[#07060a]" />
+                    <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-[#ec4899] ring-2 ring-[#0b0910]" />
                   )}
                 </button>
 
@@ -1854,7 +1798,6 @@ export default function Home() {
                   onContextMenu={(e) => {
                     e.preventDefault();
                     clearLongPressTimer();
-                    boostProMotionFrame(360);
                     setShowAccountSwitcher(true);
                   }}
                   onClick={handleAvatarClick}
@@ -1867,7 +1810,7 @@ export default function Home() {
                     size="md"
                     ring
                   />
-                  <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-[#07060a] bg-gradient-to-tr from-[#db2777] to-[#9333ea] text-white shadow">
+                  <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-[#0b0910] bg-gradient-to-tr from-[#ec4899] to-[#8b5cf6] text-white">
                     {uploadingAvatar ? (
                       <Loader2 className="h-2.5 w-2.5 animate-spin" />
                     ) : (
@@ -1879,31 +1822,25 @@ export default function Home() {
                 <div className="min-w-0">
                   <button
                     type="button"
-                    onClick={() => {
-                      boostProMotionFrame(360);
-                      setShowAccountSwitcher(true);
-                    }}
-                    className="jp-spring flex max-w-full items-center gap-1 text-left text-base font-extrabold tracking-tight text-white hover:text-[#f9a8d4]"
+                    onClick={() => setShowAccountSwitcher(true)}
+                    className="jp-spring flex max-w-full items-center gap-1 rounded-lg px-1.5 py-0.5 text-left text-base font-extrabold tracking-tight text-white hover:bg-[#191524] hover:text-[#f9a8d4]"
                   >
                     <span className="jp-title-nowrap truncate">
                       {safeCurrentUsername}
                     </span>
                     <ChevronDown className="h-4 w-4 shrink-0 text-[#b4adc2]" />
                   </button>
-                  <p className="truncate text-[11px] text-[#8f87a1]">
+                  <p className="truncate px-1.5 text-[11px] text-[#8f87a1]">
                     {t.longPressHint}
                   </p>
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center gap-1">
+              <div className="flex shrink-0 items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    boostProMotionFrame(360);
-                    setShowSettingsModal(true);
-                  }}
-                  className="jp-spring relative flex h-8 w-8 items-center justify-center rounded-full text-white hover:bg-white/[0.08]"
+                  onClick={() => setShowSettingsModal(true)}
+                  className="jp-spring jp-glass-pill relative flex h-8 w-8 items-center justify-center rounded-full text-white"
                   title="手機系統通知設定"
                 >
                   <Bell
@@ -1915,7 +1852,7 @@ export default function Home() {
                     }`}
                   />
                   {totalUnreadMessages > 0 && (
-                    <span className="absolute right-0.5 top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-gradient-to-r from-[#db2777] to-[#9333ea] px-1 text-[9px] font-bold text-white shadow">
+                    <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-gradient-to-r from-[#ec4899] to-[#8b5cf6] px-1 text-[9px] font-bold text-white">
                       {totalUnreadMessages > 99 ? "99+" : totalUnreadMessages}
                     </span>
                   )}
@@ -1924,7 +1861,7 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={toggleFullscreen}
-                  className="jp-spring flex h-8 w-8 items-center justify-center rounded-full text-white/90 hover:bg-white/[0.08]"
+                  className="jp-spring jp-glass-pill flex h-8 w-8 items-center justify-center rounded-full text-white/90"
                   title={isFullscreen ? "退出全螢幕" : "進入全螢幕"}
                 >
                   {isFullscreen ? (
@@ -1938,7 +1875,7 @@ export default function Home() {
                   <button
                     type="button"
                     onClick={handleInstallClick}
-                    className="jp-spring flex h-8 w-8 items-center justify-center rounded-full text-[#f472b6] hover:bg-white/[0.08]"
+                    className="jp-spring jp-glass-pill flex h-8 w-8 items-center justify-center rounded-full text-[#f472b6]"
                   >
                     <Download className="h-4 w-4" />
                   </button>
@@ -1947,7 +1884,7 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="jp-spring flex h-8 w-8 items-center justify-center rounded-full text-[#9d95ae] hover:bg-white/[0.08] hover:text-rose-400"
+                  className="jp-spring jp-glass-pill flex h-8 w-8 items-center justify-center rounded-full text-[#9d95ae] hover:text-rose-400"
                 >
                   <LogOut className="h-4 w-4" />
                 </button>
@@ -1956,7 +1893,7 @@ export default function Home() {
           </div>
 
           {showEnableSystemNotifBar && (
-            <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] bg-[#14101c]/90 px-3.5 py-2.5">
+            <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] bg-[#14101c] px-3.5 py-2.5">
               <div className="flex min-w-0 items-center gap-2">
                 <Smartphone className="h-4 w-4 shrink-0 text-[#f472b6]" />
                 <p className="truncate text-xs font-medium text-[#ece7f5]">
@@ -1974,7 +1911,7 @@ export default function Home() {
           )}
 
           {showIOSAddToHomeHint && (
-            <div className="flex items-center gap-2 border-b border-white/[0.08] bg-[#14101c]/90 px-3.5 py-2 text-[11px] text-pink-200">
+            <div className="flex items-center gap-2 border-b border-white/[0.08] bg-[#14101c] px-3.5 py-2 text-[11px] text-pink-200">
               <Smartphone className="h-3.5 w-3.5 shrink-0 text-[#f472b6]" />
               <span>
                 iPhone 請點 Safari 底部「分享」→「加入主畫面」，即可開啟手機系統通知
@@ -1983,7 +1920,7 @@ export default function Home() {
           )}
 
           <div className="px-3 pt-2.5">
-            <div className="jp-glass-pill relative flex items-center rounded-full">
+            <div className="relative flex items-center rounded-full border border-white/[0.08] bg-[#14101c]">
               <Search className="pointer-events-none absolute left-3.5 h-4 w-4 text-[#9d95ae]" />
               <input
                 type="text"
@@ -1996,9 +1933,9 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={() => setSearchQuery("")}
-                  className="jp-spring absolute right-3 rounded-full p-0.5 text-[#9d95ae] hover:text-white"
+                  className="jp-spring absolute right-2.5 rounded-full bg-[#221c30] p-1 text-[#9d95ae] hover:text-white"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <X className="h-3 w-3" />
                 </button>
               )}
             </div>
@@ -2022,11 +1959,8 @@ export default function Home() {
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={() => {
-                      boostProMotionFrame(300);
-                      setCategoryFilter(tab.id);
-                    }}
-                    className={`jp-spring jp-title-nowrap inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ${
+                    onClick={() => setCategoryFilter(tab.id)}
+                    className={`jp-spring jp-title-nowrap inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold ${
                       active
                         ? "jp-glass-pill-active text-white"
                         : "jp-glass-pill text-[#cfc8de] hover:text-white"
@@ -2037,8 +1971,8 @@ export default function Home() {
                       <span
                         className={`rounded-full px-1.5 py-0.2 text-[10px] ${
                           active
-                            ? "bg-white/25 text-white"
-                            : "bg-white/[0.08] text-[#b4adc2]"
+                            ? "bg-black/25 text-white"
+                            : "bg-[#262036] text-[#b4adc2]"
                         }`}
                       >
                         {tab.count}
@@ -2058,13 +1992,12 @@ export default function Home() {
                   <button
                     key={monthKey}
                     type="button"
-                    onClick={() => {
-                      boostProMotionFrame(300);
+                    onClick={() =>
                       setSelectedMonth((prev) =>
                         prev === monthKey ? "all" : monthKey
-                      );
-                    }}
-                    className={`jp-spring jp-title-nowrap inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold ${
+                      )
+                    }
+                    className={`jp-spring jp-title-nowrap inline-flex shrink-0 items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-semibold ${
                       active
                         ? "jp-glass-pill-active text-white"
                         : "jp-glass-pill text-[#cfc8de] hover:text-white"
@@ -2078,10 +2011,7 @@ export default function Home() {
             </div>
           )}
 
-          <div
-            onScroll={() => boostProMotionFrame(320)}
-            className="jp-scroll-gpu flex-1"
-          >
+          <div className="jp-scroll-gpu flex-1">
             {searchQuery.trim() ? (
               <div className="p-3">
                 <p className="jp-title-nowrap mb-2.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-[#9d95ae]">
@@ -2149,7 +2079,7 @@ export default function Home() {
                               onClick={() =>
                                 handleRemoveFriendship(relation.id)
                               }
-                              className="jp-spring jp-glass-pill jp-title-nowrap rounded-full px-3 py-1.5 text-xs text-[#b4adc2] hover:text-rose-300"
+                              className="jp-spring jp-glass-pill jp-title-nowrap rounded-full px-3.5 py-1.5 text-xs text-[#b4adc2] hover:text-rose-300"
                             >
                               {t.sentBtn}
                             </button>
@@ -2184,13 +2114,13 @@ export default function Home() {
                           onClick={() => handleOpenChatWithFriend(friend.id)}
                           className="jp-spring jp-waterfall-item group flex w-16 shrink-0 flex-col items-center gap-1.5 text-center"
                         >
-                          <div className="relative rounded-full p-0.5 ring-1 ring-pink-400/30">
+                          <div className="relative rounded-full p-0.5 ring-1 ring-pink-400/35">
                             <Avatar
                               username={friend.username || "好友"}
                               avatarUrl={friend.avatar_url}
                               size="lg"
                             />
-                            <span className="absolute bottom-0.5 right-0.5 h-3.5 w-3.5 rounded-full border-2 border-[#07060a] bg-[#22c55e] shadow-[0_0_10px_rgba(34,197,94,0.75)]" />
+                            <span className="absolute bottom-0.5 right-0.5 h-3.5 w-3.5 rounded-full border-2 border-[#07060a] bg-[#22c55e]" />
                           </div>
                           <span className="jp-title-nowrap w-full truncate text-xs font-medium text-[#e4dff0]">
                             {friend.username || "好友"}
@@ -2210,13 +2140,18 @@ export default function Home() {
                         </span>
                       </div>
                       <div className="space-y-2">
-                        {incomingRequests.map((req) => {
+                        {incomingRequests.map((req, idx) => {
                           const sender = incomingProfiles[req.requester_id];
                           if (!sender) return null;
                           return (
                             <div
                               key={req.id}
-                              className="flex items-center justify-between rounded-xl border border-white/[0.08] bg-white/[0.03] px-2.5 py-2"
+                              style={
+                                {
+                                  "--stagger-index": idx,
+                                } as React.CSSProperties
+                              }
+                              className="jp-waterfall-item flex items-center justify-between rounded-xl border border-white/[0.08] bg-[#181422] px-2.5 py-2"
                             >
                               <div className="flex min-w-0 items-center gap-2.5">
                                 <Avatar
@@ -2242,7 +2177,7 @@ export default function Home() {
                                   onClick={() =>
                                     handleRemoveFriendship(req.id)
                                   }
-                                  className="jp-spring rounded-full bg-white/[0.08] p-1.5 text-[#b4adc2] hover:text-rose-300"
+                                  className="jp-spring jp-glass-pill rounded-full p-1.5 text-[#b4adc2] hover:text-rose-300"
                                 >
                                   <X className="h-3.5 w-3.5" />
                                 </button>
@@ -2272,7 +2207,7 @@ export default function Home() {
                       <button
                         type="button"
                         onClick={handleMarkAllAsRead}
-                        className="jp-spring jp-title-nowrap text-xs font-semibold text-[#f472b6] hover:text-white"
+                        className="jp-spring jp-glass-pill jp-title-nowrap rounded-full px-2.5 py-1 text-xs font-semibold text-[#f472b6] hover:text-white"
                       >
                         全部已讀
                       </button>
@@ -2280,7 +2215,7 @@ export default function Home() {
                   </div>
 
                   {sortedFriends.length === 0 ? (
-                    <div className="jp-glass-card mt-2 rounded-3xl px-4 py-12 text-center">
+                    <div className="jp-waterfall-item jp-glass-card mt-2 rounded-3xl px-4 py-12 text-center">
                       <div className="jp-glass-pill mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl text-[#f472b6]">
                         <Users className="h-6 w-6" />
                       </div>
@@ -2319,7 +2254,9 @@ export default function Home() {
                             }
                             onClick={() => handleOpenChatWithFriend(friend.id)}
                             className={`jp-waterfall-item jp-spring jp-glass-card flex w-full items-center gap-3 rounded-2xl px-3.5 py-3 text-left ${
-                              isSelected ? "ring-1 ring-[#f472b6]/60" : ""
+                              isSelected
+                                ? "border-[#ec4899]/60 bg-[#191426]"
+                                : "hover:bg-[#161221]"
                             }`}
                           >
                             <div className="relative shrink-0">
@@ -2329,7 +2266,7 @@ export default function Home() {
                                 size="md"
                               />
                               {isOnline && (
-                                <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-[#0e0c14] bg-[#22c55e] shadow-[0_0_8px_rgba(34,197,94,0.75)]" />
+                                <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-[#110e18] bg-[#22c55e]" />
                               )}
                             </div>
 
@@ -2372,7 +2309,7 @@ export default function Home() {
                                 </p>
 
                                 {hasUnread && (
-                                  <span className="flex h-2.5 w-2.5 shrink-0 rounded-full bg-gradient-to-r from-[#ec4899] to-[#8b5cf6] shadow-[0_0_10px_rgba(236,72,153,0.9)]" />
+                                  <span className="flex h-2.5 w-2.5 shrink-0 rounded-full bg-gradient-to-r from-[#ec4899] to-[#8b5cf6]" />
                                 )}
                               </div>
                             </div>
@@ -2407,7 +2344,7 @@ export default function Home() {
               onMessageSent={handleChatMessageSent}
             />
           ) : (
-            <div className="jp-glass-card rounded-3xl px-8 py-10 text-center">
+            <div className="jp-waterfall-item jp-glass-card rounded-3xl px-8 py-10 text-center">
               <div className="jp-glass-pill mx-auto mb-3.5 flex h-16 w-16 items-center justify-center rounded-full text-white">
                 <MessageCircle className="h-8 w-8 text-[#f472b6]" />
               </div>
@@ -2433,7 +2370,7 @@ export default function Home() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="jp-glass-modal w-full max-w-md rounded-t-3xl p-5 sm:rounded-3xl"
+            className="jp-waterfall-item jp-glass-modal w-full max-w-md rounded-t-3xl p-5 sm:rounded-3xl"
           >
             <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-white/20 sm:hidden" />
 
@@ -2452,14 +2389,14 @@ export default function Home() {
               <button
                 type="button"
                 onClick={() => setShowSettingsModal(false)}
-                className="jp-spring rounded-full p-1.5 text-[#b4adc2] hover:bg-white/10 hover:text-white"
+                className="jp-spring jp-glass-pill rounded-full p-1.5 text-[#b4adc2] hover:text-white"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
             <div className="jp-scroll-gpu max-h-[72dvh] space-y-3.5 pr-0.5">
-              <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-3.5">
+              <div className="rounded-2xl border border-white/[0.08] bg-[#171321] p-3.5">
                 <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold text-white">
                   <Globe className="h-4 w-4 text-[#f472b6]" />
                   <span>{t.languageLabel}</span>
@@ -2475,7 +2412,7 @@ export default function Home() {
                         className={`jp-spring flex items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold ${
                           active
                             ? "jp-glass-pill-active text-white"
-                            : "bg-white/[0.05] text-[#b4adc2] hover:text-white"
+                            : "jp-glass-pill text-[#b4adc2] hover:text-white"
                         }`}
                       >
                         <span>{opt.label}</span>
@@ -2486,7 +2423,7 @@ export default function Home() {
                 </div>
               </div>
 
-              <div className="divide-y divide-white/[0.07] rounded-2xl border border-white/[0.08] bg-white/[0.03]">
+              <div className="divide-y divide-white/[0.07] rounded-2xl border border-white/[0.08] bg-[#171321]">
                 <div className="flex items-center justify-between p-3.5">
                   <div className="flex items-center gap-3">
                     <Smartphone className="h-4 w-4 shrink-0 text-[#f472b6]" />
@@ -2513,10 +2450,10 @@ export default function Home() {
                         notificationsEnabled: !settings.notificationsEnabled,
                       })
                     }
-                    className={`jp-spring relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+                    className={`jp-spring relative h-6 w-11 shrink-0 rounded-full ${
                       settings.notificationsEnabled
-                        ? "bg-gradient-to-r from-[#db2777] to-[#9333ea]"
-                        : "bg-white/15"
+                        ? "bg-gradient-to-r from-[#ec4899] to-[#8b5cf6]"
+                        : "bg-[#282236]"
                     }`}
                   >
                     <span
@@ -2525,7 +2462,7 @@ export default function Home() {
                           ? "translate3d(20px, 0, 0)"
                           : "translate3d(2px, 0, 0)",
                       }}
-                      className="jp-spring absolute left-0 top-0.5 h-5 w-5 rounded-full bg-white shadow"
+                      className="jp-spring absolute left-0 top-0.5 h-5 w-5 rounded-full bg-white"
                     />
                   </button>
                 </div>
@@ -2545,10 +2482,10 @@ export default function Home() {
                     onClick={() =>
                       updateSettings({ soundEnabled: !settings.soundEnabled })
                     }
-                    className={`jp-spring relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+                    className={`jp-spring relative h-6 w-11 shrink-0 rounded-full ${
                       settings.soundEnabled
-                        ? "bg-gradient-to-r from-[#db2777] to-[#9333ea]"
-                        : "bg-white/15"
+                        ? "bg-gradient-to-r from-[#ec4899] to-[#8b5cf6]"
+                        : "bg-[#282236]"
                     }`}
                   >
                     <span
@@ -2557,7 +2494,7 @@ export default function Home() {
                           ? "translate3d(20px, 0, 0)"
                           : "translate3d(2px, 0, 0)",
                       }}
-                      className="jp-spring absolute left-0 top-0.5 h-5 w-5 rounded-full bg-white shadow"
+                      className="jp-spring absolute left-0 top-0.5 h-5 w-5 rounded-full bg-white"
                     />
                   </button>
                 </div>
@@ -2581,10 +2518,10 @@ export default function Home() {
                         sendSoundEnabled: !settings.sendSoundEnabled,
                       })
                     }
-                    className={`jp-spring relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+                    className={`jp-spring relative h-6 w-11 shrink-0 rounded-full ${
                       settings.sendSoundEnabled
-                        ? "bg-gradient-to-r from-[#db2777] to-[#9333ea]"
-                        : "bg-white/15"
+                        ? "bg-gradient-to-r from-[#ec4899] to-[#8b5cf6]"
+                        : "bg-[#282236]"
                     }`}
                   >
                     <span
@@ -2593,7 +2530,7 @@ export default function Home() {
                           ? "translate3d(20px, 0, 0)"
                           : "translate3d(2px, 0, 0)",
                       }}
-                      className="jp-spring absolute left-0 top-0.5 h-5 w-5 rounded-full bg-white shadow"
+                      className="jp-spring absolute left-0 top-0.5 h-5 w-5 rounded-full bg-white"
                     />
                   </button>
                 </div>
@@ -2617,10 +2554,10 @@ export default function Home() {
                         readReceiptsEnabled: !settings.readReceiptsEnabled,
                       })
                     }
-                    className={`jp-spring relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+                    className={`jp-spring relative h-6 w-11 shrink-0 rounded-full ${
                       settings.readReceiptsEnabled
-                        ? "bg-gradient-to-r from-[#db2777] to-[#9333ea]"
-                        : "bg-white/15"
+                        ? "bg-gradient-to-r from-[#ec4899] to-[#8b5cf6]"
+                        : "bg-[#282236]"
                     }`}
                   >
                     <span
@@ -2629,7 +2566,7 @@ export default function Home() {
                           ? "translate3d(20px, 0, 0)"
                           : "translate3d(2px, 0, 0)",
                       }}
-                      className="jp-spring absolute left-0 top-0.5 h-5 w-5 rounded-full bg-white shadow"
+                      className="jp-spring absolute left-0 top-0.5 h-5 w-5 rounded-full bg-white"
                     />
                   </button>
                 </div>
@@ -2646,7 +2583,7 @@ export default function Home() {
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-3.5">
+              <div className="rounded-2xl border border-white/[0.08] bg-[#171321] p-3.5">
                 <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold text-white">
                   <Type className="h-4 w-4 text-[#f472b6]" />
                   <span>{t.fontSizeLabel}</span>
@@ -2668,7 +2605,7 @@ export default function Home() {
                         className={`jp-spring rounded-xl py-2 text-xs font-semibold ${
                           active
                             ? "jp-glass-pill-active text-white"
-                            : "bg-white/[0.05] text-[#b4adc2] hover:text-white"
+                            : "jp-glass-pill text-[#b4adc2] hover:text-white"
                         }`}
                       >
                         {item.label}
@@ -2681,11 +2618,10 @@ export default function Home() {
               <button
                 type="button"
                 onClick={() => {
-                  boostProMotionFrame(360);
                   setShowSettingsModal(false);
                   setShowAccountSwitcher(true);
                 }}
-                className="jp-spring jp-glass-pill flex w-full items-center justify-center gap-2 rounded-2xl py-3 text-xs font-semibold text-white"
+                className="jp-spring jp-glass-pill-active flex w-full items-center justify-center gap-2 rounded-2xl py-3 text-xs font-bold text-white"
               >
                 <Users className="h-4 w-4" />
                 <span>{t.switchAccountBtn}</span>
@@ -2702,7 +2638,7 @@ export default function Home() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="jp-glass-modal w-full max-w-md rounded-t-3xl p-5 sm:rounded-3xl"
+            className="jp-waterfall-item jp-glass-modal w-full max-w-md rounded-t-3xl p-5 sm:rounded-3xl"
           >
             <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-white/20 sm:hidden" />
 
@@ -2718,7 +2654,7 @@ export default function Home() {
               <button
                 type="button"
                 onClick={() => setShowAccountSwitcher(false)}
-                className="jp-spring rounded-full p-1.5 text-[#b4adc2] hover:bg-white/10 hover:text-white"
+                className="jp-spring jp-glass-pill rounded-full p-1.5 text-[#b4adc2] hover:text-white"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -2737,8 +2673,8 @@ export default function Home() {
                     disabled={Boolean(switchingAccountId)}
                     className={`jp-spring flex w-full items-center justify-between rounded-2xl px-3.5 py-3 text-left ${
                       isActive
-                        ? "border border-pink-400/35 bg-white/[0.09]"
-                        : "border border-white/[0.07] bg-white/[0.03] hover:bg-white/[0.06]"
+                        ? "border border-[#ec4899]/45 bg-[#1f182c]"
+                        : "border border-white/[0.07] bg-[#171321] hover:bg-[#1e192b]"
                     }`}
                   >
                     <div className="flex min-w-0 items-center gap-3">
@@ -2776,7 +2712,7 @@ export default function Home() {
               <button
                 type="button"
                 onClick={handleStartAddAccount}
-                className="jp-spring flex w-full items-center gap-3 rounded-2xl border border-white/[0.07] bg-white/[0.03] px-3.5 py-3 text-left hover:bg-white/[0.06]"
+                className="jp-spring flex w-full items-center gap-3 rounded-2xl border border-white/[0.07] bg-[#171321] px-3.5 py-3 text-left hover:bg-[#1e192b]"
               >
                 <div className="jp-glass-pill flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white">
                   <Plus className="h-5 w-5" />
